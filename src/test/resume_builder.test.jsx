@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 import ClassicAcademicTemplate from '../components/resume-builder/templates/ClassicAcademicTemplate';
@@ -382,7 +382,7 @@ describe('Resume Builder - Multi-Page Rendering & PDF Print Styles', () => {
 
     const printArea = container.querySelector('#resume-print-area');
     expect(printArea).toBeInTheDocument();
-    expect(screen.getByText('Short Candidate')).toBeInTheDocument();
+    expect(within(printArea).getByText('Short Candidate')).toBeInTheDocument();
 
     // Verify injected style tag does NOT contain position: fixed !important
     const styleTag = container.querySelector('style');
@@ -398,33 +398,35 @@ describe('Resume Builder - Multi-Page Rendering & PDF Print Styles', () => {
   });
 
   it('renders multi-page resume across all sections without clipping or missing items', () => {
-    render(<ResumePreview content={multiPageResume} templateId="modern_professional" />);
+    const { container } = render(<ResumePreview content={multiPageResume} templateId="modern_professional" />);
+    const previewScope = within(container);
 
     // Verify all 3 experiences are rendered
-    expect(screen.getByText(/Cloud Scale Global/i)).toBeInTheDocument();
-    expect(screen.getByText(/Distributed Edge Networks/i)).toBeInTheDocument();
-    expect(screen.getByText(/Apex Data Services/i)).toBeInTheDocument();
+    expect(previewScope.getByText(/Cloud Scale Global/i)).toBeInTheDocument();
+    expect(previewScope.getByText(/Distributed Edge Networks/i)).toBeInTheDocument();
+    expect(previewScope.getByText(/Apex Data Services/i)).toBeInTheDocument();
 
     // Verify all 3 projects are rendered
-    expect(screen.getByText(/Zero-Copy Ring Buffer Consensus/i)).toBeInTheDocument();
-    expect(screen.getByText(/Autonomous Distributed Rate Limiter/i)).toBeInTheDocument();
-    expect(screen.getByText(/Unified Observability Daemon/i)).toBeInTheDocument();
+    expect(previewScope.getByText(/Zero-Copy Ring Buffer Consensus/i)).toBeInTheDocument();
+    expect(previewScope.getByText(/Autonomous Distributed Rate Limiter/i)).toBeInTheDocument();
+    expect(previewScope.getByText(/Unified Observability Daemon/i)).toBeInTheDocument();
 
     // Verify education, certifications, and custom section
-    expect(screen.getByText(/Carnegie Mellon University/i)).toBeInTheDocument();
-    expect(screen.getByText(/AWS Certified Solutions Architect/i)).toBeInTheDocument();
-    expect(screen.getByText(/Patents & Publications/i)).toBeInTheDocument();
-    expect(screen.getByText(/US Patent #11,892,104/i)).toBeInTheDocument();
+    expect(previewScope.getByText(/Carnegie Mellon University/i)).toBeInTheDocument();
+    expect(previewScope.getByText(/AWS Certified Solutions Architect/i)).toBeInTheDocument();
+    expect(previewScope.getByText(/Patents & Publications/i)).toBeInTheDocument();
+    expect(previewScope.getByText(/US Patent #11,892,104/i)).toBeInTheDocument();
   });
 
   it('renders extensive 3-page resume in Classic Academic template without clipping', () => {
-    render(<ResumePreview content={multiPageResume} templateId="classic_academic" />);
+    const { container } = render(<ResumePreview content={multiPageResume} templateId="classic_academic" />);
+    const previewScope = within(container);
 
-    expect(screen.getByText('Senior Architect Candidate')).toBeInTheDocument();
-    expect(screen.getByText(/Carnegie Mellon University/i)).toBeInTheDocument();
-    expect(screen.getByText(/Zero-Copy Ring Buffer Consensus/i)).toBeInTheDocument();
-    expect(screen.getByText(/Cloud Scale Global/i)).toBeInTheDocument();
-    expect(screen.getByText(/Line-rate Log Replication/i)).toBeInTheDocument();
+    expect(previewScope.getByText('Senior Architect Candidate')).toBeInTheDocument();
+    expect(previewScope.getByText(/Carnegie Mellon University/i)).toBeInTheDocument();
+    expect(previewScope.getByText(/Zero-Copy Ring Buffer Consensus/i)).toBeInTheDocument();
+    expect(previewScope.getByText(/Cloud Scale Global/i)).toBeInTheDocument();
+    expect(previewScope.getByText(/Line-rate Log Replication/i)).toBeInTheDocument();
   });
 
   it('exports HTML scenarios for headless Chromium verification', async () => {
@@ -582,5 +584,67 @@ describe('Resume Builder - Multi-Page Rendering & PDF Print Styles', () => {
 
       fs.writeFileSync(path.join(scratchDir, sc.file), fullHtml, 'utf8');
     }
+  });
+
+  it('mounts dedicated #resume-print-portal on document.body with live typed content and cleans document.title on Export PDF', () => {
+    const previousTitle = 'AI Career Preparation Agent — Intelligent Career Readiness Platform';
+    document.title = previousTitle;
+
+    let capturedPrintTitle = '';
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {
+      capturedPrintTitle = document.title;
+    });
+
+    const typedContent = {
+      personal_info: {
+        full_name: 'Praneeth Kumar',
+        target_role: 'Full Stack Developer',
+        email: 'praneeth@example.com',
+      },
+      professional_summary: 'Built resilient distributed systems and interactive frontends.',
+      education: [],
+      skills: [{ id: 'sk_1', category: 'Core', skills: ['React', 'FastAPI'] }],
+      projects: [],
+      work_experience: [],
+      internships: [],
+      certifications: [],
+      achievements: [],
+      custom_sections: [],
+    };
+
+    const { container, unmount } = render(
+      <ResumePreview
+        content={typedContent}
+        templateId="modern_professional"
+        accentColor="#245A45"
+        draftTitle="My Resume"
+      />
+    );
+
+    const portal = document.getElementById('resume-print-portal');
+    expect(portal).not.toBeNull();
+    expect(document.body.classList.contains('has-resume-print-portal')).toBe(true);
+    expect(portal.textContent).toContain('Praneeth Kumar');
+    expect(portal.textContent).toContain('Built resilient distributed systems');
+    expect(portal.textContent).toContain('FastAPI');
+
+    // Verify stylesheet suppresses @page margins (project title / URL) and isolates print portal
+    const styleText = container.querySelector('style')?.textContent || '';
+    expect(styleText).toContain('margin: 0');
+    expect(styleText).toContain('body.has-resume-print-portal > *:not(#resume-print-portal)');
+
+    fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
+    expect(printSpy).toHaveBeenCalledTimes(1);
+    expect(capturedPrintTitle).toBe('Praneeth Kumar - Resume');
+    expect(capturedPrintTitle).not.toContain('AI Career Preparation Agent');
+
+    fireEvent(window, new Event('afterprint'));
+    expect(document.title).toBe(previousTitle);
+
+    unmount();
+    expect(document.getElementById('resume-print-portal')).toBeNull();
+    expect(document.body.classList.contains('has-resume-print-portal')).toBe(false);
+
+    printSpy.mockRestore();
   });
 });

@@ -260,12 +260,25 @@ def forgot_password(
 
         email_svc = get_email_service()
         safe_name = html.escape(user.name or "Candidate")
+        frontend_origin = (os.getenv("FRONTEND_URL") or req.headers.get("origin") or "").strip().rstrip("/")
+        safe_action_block = ""
+        plain_link_note = ""
+        if frontend_origin.startswith(("https://", "http://")) and not any(c in frontend_origin for c in ('"', "'", "<", ">", " ")):
+            full_reset_url = html.escape(f"{frontend_origin}/login?reset_token={reset_token}", quote=True)
+            safe_action_block = f"""
+            <p style="margin: 20px 0;">
+                <a href="{full_reset_url}" style="display: inline-block; background: #10B981; color: #FFFFFF; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 14px;">Reset Password Now</a>
+            </p>
+            """
+            plain_link_note = f"\n\nOr open this link: {frontend_origin}/login?reset_token={reset_token}"
+
         html_body = f"""
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 580px; margin: 0 auto; padding: 24px; background: #0F172A; color: #F8FAFC; border-radius: 16px;">
             <h2 style="color: #6366F1; margin-bottom: 8px;">AI Career Preparation Agent</h2>
             <h3 style="color: #F8FAFC; margin-top: 0;">Password Reset Instructions</h3>
-            <p style="color: #94A3B8; font-size: 14px; line-height: 1.6;">Hello {safe_name}, we received a request to reset your password. Use the secure token below within the next 30 minutes to set a new password.</p>
-            <div style="margin: 24px 0; background: #1E293B; padding: 14px; border-radius: 8px; font-family: monospace; font-size: 12px; word-break: break-all; color: #38BDF8;">
+            <p style="color: #94A3B8; font-size: 14px; line-height: 1.6;">Hello {safe_name}, we received a request to reset your password. Click the button below or paste the verification token into the Reset Password form within the next 30 minutes:</p>
+            {safe_action_block}
+            <div style="margin: 20px 0; background: #1E293B; padding: 14px; border-radius: 8px; font-family: monospace; font-size: 12px; word-break: break-all; color: #38BDF8;">
                 {reset_token}
             </div>
             <p style="color: #64748B; font-size: 12px;">If you did not request this reset, you can safely ignore this email.</p>
@@ -277,7 +290,7 @@ def forgot_password(
                 recipient_email=user.email,
                 subject="Reset Your AI Career Preparation Agent Password",
                 html_body=html_body,
-                plain_text=f"Reset your password with token: {reset_token}"
+                plain_text=f"Reset your password with token: {reset_token}{plain_link_note}"
             )
         except Exception as exc:
             logger.warning("Failed to deliver password reset email: %s", exc)

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import ResumeFormEditor from '../components/resume-builder/ResumeFormEditor';
 import ResumePreview from '../components/resume-builder/ResumePreview';
+import { triggerResumePrint } from '../components/resume-builder/printUtils';
 import TemplateSelector from '../components/resume-builder/TemplateSelector';
 import DraftManagerModal from '../components/resume-builder/DraftManagerModal';
 import AnalyzeResumeModal from '../components/resume-builder/AnalyzeResumeModal';
@@ -170,6 +171,10 @@ export default function ResumeBuilderPage() {
     setTimeout(() => setStatusMessage(null), 3000);
   };
 
+  const handleExportPdf = useCallback(() => {
+    triggerResumePrint(content, draftTitle);
+  }, [content, draftTitle]);
+
   return (
     <div className="flex flex-col h-[calc(100vh-4rem)] max-w-[1700px] mx-auto px-2 sm:px-4 pb-2">
       {/* Top Application Bar */}
@@ -254,7 +259,7 @@ export default function ResumeBuilderPage() {
           {/* Print / Export PDF */}
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={handleExportPdf}
             className="flex items-center space-x-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-semibold transition"
             title="Export Vector PDF via browser print"
           >
@@ -309,7 +314,8 @@ export default function ResumeBuilderPage() {
             content={content}
             templateId={templateId}
             accentColor={accentColor}
-            onPrint={() => window.print()}
+            draftTitle={draftTitle}
+            onPrint={handleExportPdf}
           />
         </div>
       </main>

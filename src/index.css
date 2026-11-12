@@ -278,14 +278,14 @@
    ========================================================================= */
 
 /* ── 1. Base Surfaces & Inner Box Containers ─────────────────────────── */
-:where(.dark, [data-theme="dark"], [data-theme="black"]) :where(.bg-white):not(#resume-print-area, #resume-print-area *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
+:where(.dark, [data-theme="dark"], [data-theme="black"]) :where(.bg-white):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
   background-color: var(--theme-surface) !important;
 }
 
 :where(.dark, [data-theme="dark"], [data-theme="black"]) :where(
   .bg-\[\#FDFCFC\],
   .bg-\[\#fdfcfc\]
-):not(#resume-print-area, #resume-print-area *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
   background-color: var(--theme-bg) !important;
 }
 
@@ -293,7 +293,7 @@
   [class*="from-white"],
   [class*="via-white"],
   [class*="to-white"]
-):not(#resume-print-area, #resume-print-area *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
   --tw-gradient-from: var(--theme-surface) var(--tw-gradient-from-position, ) !important;
   --tw-gradient-via: var(--theme-surface-subtle) var(--tw-gradient-via-position, ) !important;
   --tw-gradient-to: var(--theme-surface) var(--tw-gradient-to-position, ) !important;
@@ -321,7 +321,7 @@
   .bg-\[\#f8f6f0\],
   .bg-\[\#F2EFE9\],
   .bg-\[\#f2efe9\]
-):not(#resume-print-area, #resume-print-area *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
   background-color: var(--theme-surface-subtle) !important;
 }
 
@@ -331,7 +331,7 @@
   [class*="hover:bg-slate-50"]:hover,
   [class*="hover:bg-slate-100"]:hover,
   [class*="hover:bg-slate-200"]:hover
-):not(#resume-print-area, #resume-print-area *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
   background-color: var(--theme-surface-hover) !important;
 }
 
@@ -349,7 +349,7 @@
   .border-\[\#d5cfbf\],
   .border-\[\#E8E2D5\],
   .border-\[\#e8e2d5\]
-):not(#resume-print-area, #resume-print-area *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
   border-color: var(--theme-border) !important;
 }
 
@@ -365,12 +365,12 @@
   .text-\[\#1f1b16\],
   .text-\[\#0F172A\],
   .text-\[\#0f172a\]
-):not(#resume-print-area, #resume-print-area *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
   color: var(--theme-text) !important;
 }
 
 /* Body copy, descriptions, and paragraphs inside boxes */
-:where(.dark, [data-theme="dark"], [data-theme="black"]) p:not(#resume-print-area, #resume-print-area *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
+:where(.dark, [data-theme="dark"], [data-theme="black"]) p:not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
   color: var(--theme-text-secondary) !important;
 }
 
@@ -383,7 +383,7 @@
   .text-\[\#3B352E\],
   .text-\[\#3b352e\],
   .text-\[\#334155\]
-):not(#resume-print-area, #resume-print-area *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
   color: var(--theme-text-secondary) !important;
 }
 
@@ -398,7 +398,7 @@
   .text-\[\#5C554B\],
   .text-\[\#5c554b\],
   .text-\[\#64748B\]
-):not(#resume-print-area, #resume-print-area *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *, .printable-resume-container, .printable-resume-container *, .print-document, .print-document *, .resume-page, .resume-page *, [data-resume-preview], [data-resume-preview] *) {
   color: var(--theme-text-muted) !important;
 }
 
@@ -432,12 +432,12 @@
 }
 :where(.dark, [data-theme="dark"], [data-theme="black"]) :where(
   .bg-emerald-50, .bg-emerald-100, [class*="bg-emerald-50"], [class*="bg-emerald-100"]
-):not(#resume-print-area, #resume-print-area *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *) {
   background-color: rgba(16, 185, 129, 0.15) !important;
 }
 :where(.dark, [data-theme="dark"], [data-theme="black"]) :where(
   .border-emerald-100, .border-emerald-200, .border-emerald-300, [class*="border-emerald-100"], [class*="border-emerald-200"]
-):not(#resume-print-area, #resume-print-area *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *) {
   border-color: rgba(16, 185, 129, 0.35) !important;
 }
 
@@ -450,12 +450,12 @@
 }
 :where(.dark, [data-theme="dark"], [data-theme="black"]) :where(
   .bg-amber-50, .bg-amber-100, [class*="bg-amber-50"], [class*="bg-amber-100"]
-):not(#resume-print-area, #resume-print-area *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *) {
   background-color: rgba(245, 158, 11, 0.15) !important;
 }
 :where(.dark, [data-theme="dark"], [data-theme="black"]) :where(
   .border-amber-100, .border-amber-200, .border-amber-300, [class*="border-amber-100"], [class*="border-amber-200"]
-):not(#resume-print-area, #resume-print-area *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *) {
   border-color: rgba(245, 158, 11, 0.35) !important;
 }
 
@@ -468,12 +468,12 @@
 }
 :where(.dark, [data-theme="dark"], [data-theme="black"]) :where(
   .bg-rose-50, .bg-rose-100, [class*="bg-rose-50"], [class*="bg-rose-100"]
-):not(#resume-print-area, #resume-print-area *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *) {
   background-color: rgba(239, 68, 68, 0.15) !important;
 }
 :where(.dark, [data-theme="dark"], [data-theme="black"]) :where(
   .border-rose-100, .border-rose-200, .border-rose-300, [class*="border-rose-100"], [class*="border-rose-200"]
-):not(#resume-print-area, #resume-print-area *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *) {
   border-color: rgba(239, 68, 68, 0.35) !important;
 }
 
@@ -490,13 +490,13 @@
   .bg-indigo-50, .bg-indigo-100, [class*="bg-indigo-50"], [class*="bg-indigo-100"],
   .bg-blue-50, .bg-blue-100, [class*="bg-blue-50"], [class*="bg-blue-100"],
   .bg-sky-50, .bg-sky-100, [class*="bg-sky-50"], [class*="bg-sky-100"]
-):not(#resume-print-area, #resume-print-area *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *) {
   background-color: rgba(79, 70, 229, 0.15) !important;
 }
 :where(.dark, [data-theme="dark"], [data-theme="black"]) :where(
   .border-indigo-100, .border-indigo-200, .border-indigo-300, [class*="border-indigo-100"], [class*="border-indigo-200"],
   .border-blue-100, .border-blue-200, .border-blue-300, [class*="border-blue-100"], [class*="border-blue-200"]
-):not(#resume-print-area, #resume-print-area *) {
+):not(#resume-print-area, #resume-print-area *, #resume-print-portal, #resume-print-portal *) {
   border-color: rgba(79, 70, 229, 0.35) !important;
 }
 
@@ -755,5 +755,14 @@ input:focus, textarea:focus, select:focus {
   .animate-marquee {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* =========================================================================
+   7. PRINT PORTAL VISIBILITY GUARD
+   ========================================================================= */
+@media screen {
+  #resume-print-portal {
+    display: none !important;
   }
 }

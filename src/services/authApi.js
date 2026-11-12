@@ -13,6 +13,13 @@ const parseErrorDetail = (data, fallback) => {
   if (Array.isArray(data.detail)) {
     const msgs = data.detail.map(item => {
       if (typeof item === 'string') return item;
+      const loc = Array.isArray(item.loc) ? item.loc : [];
+      if (loc.includes('token') && (item.type === 'string_too_short' || (item.msg || '').includes('at least 10'))) {
+        return 'Please enter the complete password reset token from your email (at least 10 characters).';
+      }
+      if (loc.includes('new_password') && item.type === 'string_too_short') {
+        return 'New password must be at least 6 characters.';
+      }
       return item.msg || item.message || JSON.stringify(item);
     }).filter(Boolean);
     if (msgs.length) return msgs.join('. ');

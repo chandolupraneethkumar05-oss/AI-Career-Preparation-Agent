@@ -42,7 +42,7 @@ export default function LoginPage() {
   const [isSendingReset, setIsSendingReset] = useState(false);
   const [resetError, setResetError] = useState('');
   const [resetToken, setResetToken] = useState('');
-  const [deliveredVia, setDeliveredVia] = useState('');
+  const [hasAutoToken, setHasAutoToken] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [isResettingPassword, setIsResettingPassword] = useState(false);
   const [passwordResetSuccess, setPasswordResetSuccess] = useState(false);
@@ -51,7 +51,8 @@ export default function LoginPage() {
   useEffect(() => {
     const token = new URLSearchParams(location.search).get('reset_token');
     if (token) {
-      setResetToken(token);
+      setResetToken(token.trim());
+      setHasAutoToken(true);
       setResetSent(true);
       setShowForgotModal(true);
     }
@@ -121,11 +122,12 @@ export default function LoginPage() {
     try {
       const res = await authApi.forgotPassword(resetEmail);
       setResetSent(true);
-      if (res.delivered_via) {
-        setDeliveredVia(res.delivered_via);
-      }
       if (res.reset_token) {
         setResetToken(res.reset_token);
+        setHasAutoToken(true);
+      } else {
+        setResetToken('');
+        setHasAutoToken(false);
       }
     } catch (err) {
       setResetError(err.message || 'Could not send reset instructions. Please verify your email.');
@@ -136,8 +138,13 @@ export default function LoginPage() {
 
   const handleCompleteReset = async (e) => {
     e.preventDefault();
-if (!resetToken) {
-      setResetError('Reset token is required. Please check your email or enter the verification token.');
+    const cleanToken = (resetToken || '').trim();
+    if (!cleanToken) {
+      setResetError('Reset token is required. Please check your email and paste the verification token.');
+      return;
+    }
+    if (cleanToken.length < 10) {
+      setResetError('Please paste the complete verification token from your email (at least 10 characters).');
       return;
     }
     if (!newPassword || newPassword.length < 6) {
@@ -147,7 +154,7 @@ if (!resetToken) {
     setIsResettingPassword(true);
     setResetError('');
     try {
-      await authApi.resetPassword(resetToken, newPassword);
+      await authApi.resetPassword(cleanToken, newPassword);
       setPasswordResetSuccess(true);
       setPassword(newPassword);
       if (resetEmail) setEmail(resetEmail);
@@ -156,6 +163,7 @@ if (!resetToken) {
         setResetSent(false);
         setPasswordResetSuccess(false);
         setResetToken('');
+        setHasAutoToken(false);
         setNewPassword('');
       }, 2200);
     } catch (err) {
@@ -530,6 +538,9 @@ if (!resetToken) {
               onClick={() => {
                 setShowForgotModal(false);
                 setResetSent(false);
+                setResetToken('');
+                setHasAutoToken(false);
+                setResetError('');
               }}
               className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
             >
@@ -566,17 +577,17 @@ if (!resetToken) {
                 <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs space-y-2">
                   <div className="flex items-center gap-2 font-bold text-emerald-900">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>{deliveredVia === 'smtp' || deliveredVia === 'resend' ? 'Email Dispatched via Mail Gateway' : 'Secure Recovery Session Ready'}</span>
+                    <span>{hasAutoToken ? 'Secure Recovery Session Ready' : 'Verification Token Sent to Email'}</span>
                   </div>
                   <p className="leading-relaxed">
-                    {deliveredVia === 'smtp' || deliveredVia === 'resend'
-                      ? `Instructions were dispatched to ${resetEmail || 'your email'}. You can check your inbox, or set your new password directly below:`
-                      : `A secure 30-minute password recovery session is verified for ${resetEmail || 'your account'}. Enter your new password below to update your account immediately:`}
+                    {hasAutoToken
+                      ? `A secure 30-minute password recovery session is verified for ${resetEmail || 'your account'}. Enter your new password below to update your account immediately:`
+                      : `If an account exists for ${resetEmail || 'your email'}, a 30-minute verification token was sent to your inbox. Paste the token below and choose your new password:`}
                   </p>
                 </div>
 
                 <form onSubmit={handleCompleteReset} className="space-y-3">
-                  {!resetToken && (
+                  {!hasAutoToken && (
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
                         Reset Token / Verification Code
@@ -585,7 +596,7 @@ if (!resetToken) {
                         type="text"
                         required
                         value={resetToken}
-onChange={(e) => setResetToken(e.target.value.trim())}
+                        onChange={(e) => setResetToken(e.target.value.trim())}
                         placeholder="Paste verification token from email"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
                       />
@@ -627,6 +638,8 @@ onChange={(e) => setResetToken(e.target.value.trim())}
                     type="button"
                     onClick={() => {
                       setResetSent(false);
+                      setResetToken('');
+                      setHasAutoToken(false);
                       setResetError('');
                     }}
                     className="w-full py-2 text-center text-xs text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"

@@ -1,8 +1,10 @@
-import React, { useState, useRef } from 'react';
-import { ZoomIn, ZoomOut, RotateCcw, Printer, Maximize2 } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { ZoomIn, ZoomOut, RotateCcw, Printer } from 'lucide-react';
 import ClassicAcademicTemplate from './templates/ClassicAcademicTemplate';
 import ModernProfessionalTemplate from './templates/ModernProfessionalTemplate';
 import ExecutiveMinimalTemplate from './templates/ExecutiveMinimalTemplate';
+import { triggerResumePrint } from './printUtils';
 
 const TEMPLATE_COMPONENTS = {
   classic_academic: ClassicAcademicTemplate,
@@ -14,12 +16,36 @@ export default function ResumePreview({
   content = {},
   templateId = 'modern_professional',
   accentColor = '#245A45',
+  draftTitle = '',
   onPrint,
 }) {
   const [zoom, setZoom] = useState(1.0);
+  const [portalContainer, setPortalContainer] = useState(null);
   const printAreaRef = useRef(null);
 
   const SelectedTemplate = TEMPLATE_COMPONENTS[templateId] || ModernProfessionalTemplate;
+
+  // Mount a dedicated direct child of <body> for printing so flex/grid/overflow-hidden/mobile-hidden ancestors never blank the PDF
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.body) return;
+    const el = document.createElement('div');
+    el.id = 'resume-print-portal';
+    el.className = 'printable-resume-container resume-page';
+    el.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(el);
+    document.body.classList.add('has-resume-print-portal');
+    setPortalContainer(el);
+
+    return () => {
+      if (el.parentNode) {
+        el.parentNode.removeChild(el);
+      }
+      if (!document.getElementById('resume-print-portal')) {
+        document.body.classList.remove('has-resume-print-portal');
+      }
+      setPortalContainer(null);
+    };
+  }, []);
 
   const handleZoomIn = () => setZoom(z => Math.min(1.5, Math.round((z + 0.1) * 10) / 10));
   const handleZoomOut = () => setZoom(z => Math.max(0.5, Math.round((z - 0.1) * 10) / 10));
@@ -30,7 +56,7 @@ export default function ResumePreview({
       onPrint();
       return;
     }
-    window.print();
+    triggerResumePrint(content, draftTitle);
   };
 
   return (
@@ -90,7 +116,7 @@ export default function ResumePreview({
       <div className="flex-1 overflow-auto p-4 sm:p-6 flex justify-center items-start print:p-0 print:m-0 print:overflow-visible">
         <div
           style={{
-            transform: `scale(${zoom})`,
+            ...(zoom !== 1 ? { transform: `scale(${zoom})` } : {}),
             transformOrigin: 'top center',
             transition: 'transform 0.15s ease-out',
           }}
@@ -99,46 +125,99 @@ export default function ResumePreview({
           {/* A4 Sheet Container */}
           <div
             id="resume-print-area"
+            data-resume-preview="true"
             ref={printAreaRef}
-            className="w-full min-h-[1123px] bg-white rounded-lg shadow-xl border border-slate-200 relative overflow-hidden print:overflow-visible print:border-none print:shadow-none print:rounded-none print:min-h-0 print:m-0 print:p-0"
+            className="w-full min-h-[1123px] bg-white rounded-lg shadow-xl border border-slate-200 relative overflow-hidden printable-resume-container print:overflow-visible print:border-none print:shadow-none print:rounded-none print:min-h-0 print:m-0 print:p-0"
           >
             <SelectedTemplate content={content} accentColor={accentColor} />
           </div>
         </div>
       </div>
 
+      {/* Dedicated Print Portal directly under <body> so scrolled/hidden/grid ancestors never produce a blank PDF */}
+      {portalContainer &&
+        createPortal(
+          <div className="w-full bg-white text-slate-900 printable-resume-container">
+            <SelectedTemplate content={content} accentColor={accentColor} />
+          </div>,
+          portalContainer
+        )}
+
       {/* Print Stylesheet */}
       <style>{`
+        @media screen {
+          #resume-print-portal {
+            display: none !important;
+          }
+        }
+
         @media print {
-          /* Hide all top-level application body elements by default */
-          body * {
+          /* Standard A4 portrait paper with margin: 0 so browser headers/footers (project title, URL, date) never appear */
+          @page {
+            size: A4 portrait;
+            margin: 0;
+          }
+
+          html,
+          body {
+            margin: 0 !important;
+            padding: 0 !important;
+            width: 100% !important;
+            height: auto !important;
+            min-height: 0 !important;
+            overflow: visible !important;
+            background: #ffffff !important;
+            color: #111827 !important;
+            color-scheme: light !important;
+          }
+
+          /* Hide all application chrome (Sidebar, Masthead, Editor, hidden mobile panes) cleanly */
+          body.has-resume-print-portal > *:not(#resume-print-portal) {
+            display: none !important;
+          }
+
+          body > #resume-print-portal {
+            display: block !important;
+            position: static !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            height: auto !important;
+            min-height: 0 !important;
+            margin: 0 !important;
+            padding: 6mm 4mm !important;
+            box-sizing: border-box !important;
+            box-decoration-break: clone;
+            -webkit-box-decoration-break: clone;
+            background: #ffffff !important;
+            color: #111827 !important;
+            overflow: visible !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+
+          /* Fallback when #resume-print-portal is absent (e.g., standalone HTML snapshots) */
+          body:not(.has-resume-print-portal) * {
             visibility: hidden !important;
           }
 
-          /* Make only the resume print container and its descendants visible */
-          #resume-print-area,
-          #resume-print-area * {
+          body:not(.has-resume-print-portal) #resume-print-area,
+          body:not(.has-resume-print-portal) #resume-print-area * {
             visibility: visible !important;
           }
 
-          /* Reset ancestor container layout to allow natural multi-page document flow */
-          html,
-          body,
-          #root,
-          #root > div,
-          main,
-          div {
+          body:not(.has-resume-print-portal) #root,
+          body:not(.has-resume-print-portal) #root > div,
+          body:not(.has-resume-print-portal) main,
+          body:not(.has-resume-print-portal) div {
             height: auto !important;
             min-height: 0 !important;
           }
 
-          /* Ensure parent scrollers do not clip printed pages */
-          [class*="overflow-"] {
+          body:not(.has-resume-print-portal) [class*="overflow-"] {
             overflow: visible !important;
           }
 
-          /* Position print area at the document root in normal flow (not fixed) */
-          #resume-print-area {
+          body:not(.has-resume-print-portal) #resume-print-area {
             position: absolute !important;
             left: 0 !important;
             top: 0 !important;
@@ -146,40 +225,45 @@ export default function ResumePreview({
             min-height: 0 !important;
             height: auto !important;
             margin: 0 !important;
-            padding: 0 !important;
+            padding: 6mm 4mm !important;
             box-shadow: none !important;
             border: none !important;
             border-radius: 0 !important;
-            background: white !important;
+            background: #ffffff !important;
             overflow: visible !important;
             transform: none !important;
           }
 
-          /* Standard A4 portrait paper with clean print margins */
-          @page {
-            size: A4 portrait;
-            margin: 10mm;
-          }
-
           /* Allow section containers to paginate naturally across pages */
-          section {
+          #resume-print-portal section,
+          #resume-print-area section {
             break-inside: auto !important;
             page-break-inside: auto !important;
           }
 
-          section > div {
+          #resume-print-portal section > div,
+          #resume-print-area section > div {
             break-inside: auto !important;
             page-break-inside: auto !important;
           }
 
           /* Prevent awkward page-breaks inside individual section items */
-          section > div > div,
-          section li {
+          #resume-print-portal section > div > div,
+          #resume-print-portal section li,
+          #resume-print-area section > div > div,
+          #resume-print-area section li {
             break-inside: avoid;
             page-break-inside: avoid;
           }
 
-          h1, h2, h3, h4 {
+          #resume-print-portal h1,
+          #resume-print-portal h2,
+          #resume-print-portal h3,
+          #resume-print-portal h4,
+          #resume-print-area h1,
+          #resume-print-area h2,
+          #resume-print-area h3,
+          #resume-print-area h4 {
             break-after: avoid !important;
             page-break-after: avoid !important;
           }

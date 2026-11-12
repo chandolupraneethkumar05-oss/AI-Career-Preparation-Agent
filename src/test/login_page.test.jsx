@@ -1,9 +1,10 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import LoginPage from '../pages/LoginPage';
 import { AuthProvider } from '../context/AuthContext';
+import { authApi } from '../services/authApi';
 
 describe('LoginPage Form Component', () => {
   beforeEach(() => {
@@ -49,5 +50,71 @@ describe('LoginPage Form Component', () => {
 
     expect(emailInput.value).toBe('candidate@test.com');
     expect(passwordInput.value).toBe('Password123!');
+  });
+
+  it('keeps reset token input visible when typing token in email recovery mode and prevents <10 char submit error', async () => {
+    vi.spyOn(authApi, 'forgotPassword').mockResolvedValue({
+      success: true,
+      delivered_via: 'email',
+      reset_token: null,
+    });
+    const resetSpy = vi.spyOn(authApi, 'resetPassword').mockResolvedValue({ success: true });
+
+    render(
+      <AuthProvider>
+        <MemoryRouter>
+          <LoginPage />
+        </MemoryRouter>
+      </AuthProvider>
+    );
+
+    fireEvent.click(screen.getByText(/forgot password\?/i));
+
+    const resetEmailInput = screen.getByPlaceholderText('candidate@example.com');
+    fireEvent.change(resetEmailInput, { target: { value: 'user@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /send reset instructions/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/verification token sent to email/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/secure recovery session ready/i)).not.toBeInTheDocument();
+
+    const tokenInput = screen.getByPlaceholderText(/paste verification token from email/i);
+    expect(tokenInput).toBeInTheDocument();
+
+    // Typing even 1 character must NOT hide the token input box
+    fireEvent.change(tokenInput, { target: { value: 'a' } });
+    expect(screen.getByPlaceholderText(/paste verification token from email/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/paste verification token from email/i).value).toBe('a');
+
+    // Trying to submit with <10 char token displays friendly validation without raw Pydantic message
+    const newPwInput = screen.getByPlaceholderText(/enter new strong password/i);
+    fireEvent.change(newPwInput, { target: { value: 'StrongPass123!' } });
+    fireEvent.click(screen.getByRole('button', { name: /set new password & sign in/i }));
+
+    expect(await screen.findByText(/at least 10 characters/i)).toBeInTheDocument();
+    expect(screen.queryByText(/string should have at least 10 characters/i)).not.toBeInTheDocument();
+    expect(resetSpy).not.toHaveBeenCalled();
+
+    // Entering full token completes reset
+    fireEvent.change(tokenInput, { target: { value: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.validtoken' } });
+    fireEvent.click(screen.getByRole('button', { name: /set new password & sign in/i }));
+
+    await waitFor(() => {
+      expect(resetSpy).toHaveBeenCalledWith('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.validtoken', 'StrongPass123!');
+    });
+  });
+
+  it('auto-populates token and shows Secure Recovery Session Ready when reset_token query param is present', () => {
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/login?reset_token=valid_jwt_reset_token_12345']}>
+          <LoginPage />
+        </MemoryRouter>
+      </AuthProvider>
+    );
+
+    expect(screen.getByText(/secure recovery session ready/i)).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/paste verification token from email/i)).not.toBeInTheDocument();
   });
 });
