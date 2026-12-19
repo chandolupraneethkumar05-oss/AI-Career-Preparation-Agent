@@ -636,7 +636,7 @@ export default function LoginPage() {
                   <p className="leading-relaxed">
                     {hasAutoToken
                       ? `A secure 30-minute password recovery session is verified for ${resetEmail || 'your account'}. Enter your new password below to update your account immediately:`
-                      : `If an account exists for ${resetEmail || 'your email'}, a 30-minute verification token was sent to your inbox. Paste the token below and choose your new password:`}
+                      : `If an account is registered for ${resetEmail || 'your email'}, a 30-minute reset link and verification token were sent to your inbox. Click the link in the email or paste the token below:`}
                   </p>
                 </div>
 

@@ -164,7 +164,7 @@ describe('LoginPage Form Component', () => {
       expect(screen.getByText(/or create with email/i)).toBeInTheDocument();
     });
 
-    it('shows calm GitHub setup guide instead of error when server reports GitHub OAuth unconfigured', async () => {
+    it('keeps Google and GitHub buttons clean without setup badges or wizard cards', async () => {
       vi.spyOn(authApi, 'getProviders').mockResolvedValue({
         email: true,
         google: true,
@@ -174,6 +174,10 @@ describe('LoginPage Form Component', () => {
         demo: true,
       });
 
+      const startSpy = vi
+        .spyOn(authApi, 'startGithubOAuth')
+        .mockRejectedValueOnce(new Error('GitHub Sign-In is currently unavailable. Please sign in with email.'));
+
       render(
         <AuthProvider>
           <MemoryRouter>
@@ -182,11 +186,14 @@ describe('LoginPage Form Component', () => {
         </AuthProvider>
       );
 
-      expect(await screen.findByText(/setup needed/i)).toBeInTheDocument();
+      expect(screen.queryByText(/setup needed/i)).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: /continue with github/i }));
 
-      expect(await screen.findByText(/activate github sign-in \(2 steps\)/i)).toBeInTheDocument();
-      expect(screen.queryByText(/auto-fill demo/i)).not.toBeInTheDocument();
+      await waitFor(() => {
+        expect(startSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(await screen.findByText(/github sign-in is currently unavailable/i)).toBeInTheDocument();
+      expect(screen.queryByText(/activate github sign-in/i)).not.toBeInTheDocument();
     });
 
     it('verifies Google Identity Services credential and persists authenticated Google session', async () => {

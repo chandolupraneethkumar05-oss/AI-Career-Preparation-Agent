@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, ExternalLink, RefreshCw, Wrench } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { authApi } from '../../services/authApi';
 
@@ -44,15 +43,10 @@ export default function OAuthProviderButtons({
 }) {
   const { loginWithGoogleToken } = useAuth();
 
-  const [providersLoaded, setProvidersLoaded] = useState(false);
   const [googleClientId, setGoogleClientId] = useState(
     () => (import.meta.env?.VITE_GOOGLE_CLIENT_ID || '').trim()
   );
-  const [githubConfigured, setGithubConfigured] = useState(false);
   const [gsiButtonReady, setGsiButtonReady] = useState(false);
-  const [setupGuide, setSetupGuide] = useState(null); // null | 'github' | 'google'
-  const [copiedCallback, setCopiedCallback] = useState(false);
-  const [refreshingProviders, setRefreshingProviders] = useState(false);
 
   const googleHostRef = useRef(null);
   const initializedClientIdRef = useRef('');
@@ -74,27 +68,6 @@ export default function OAuthProviderButtons({
     };
   }, [expectedRole, onStartLoading, onSuccess, onError, loginWithGoogleToken]);
 
-  const loadProviders = async () => {
-    const info = await authApi.getProviders();
-    if (!info || info._fallback) {
-      return;
-    }
-    const resolvedGoogleId = (
-      info.google_client_id ||
-      import.meta.env?.VITE_GOOGLE_CLIENT_ID ||
-      ''
-    ).trim();
-    setGoogleClientId(resolvedGoogleId);
-    setGithubConfigured(Boolean(info.github));
-    setProvidersLoaded(true);
-    if (info.github && setupGuide === 'github') {
-      setSetupGuide(null);
-    }
-    if (resolvedGoogleId && setupGuide === 'google') {
-      setSetupGuide(null);
-    }
-  };
-
   useEffect(() => {
     let active = true;
     authApi
@@ -106,9 +79,9 @@ export default function OAuthProviderButtons({
           import.meta.env?.VITE_GOOGLE_CLIENT_ID ||
           ''
         ).trim();
-        setGoogleClientId(resolvedGoogleId);
-        setGithubConfigured(Boolean(info.github));
-        setProvidersLoaded(true);
+        if (resolvedGoogleId) {
+          setGoogleClientId(resolvedGoogleId);
+        }
       })
       .catch(() => {});
 
@@ -176,10 +149,9 @@ export default function OAuthProviderButtons({
     return () => clearInterval(timer);
   }, [googleClientId]);
 
-  const handleGoogleFallbackClick = () => {
-    setSetupGuide(null);
+  const handleGoogleClick = () => {
     if (!googleClientId) {
-      setSetupGuide((prev) => (prev === 'google' ? null : 'google'));
+      onError?.('Google Sign-In is currently unavailable. Please sign in with email.');
       return;
     }
     const googleApi = typeof window !== 'undefined' ? window.google : null;
@@ -193,22 +165,15 @@ export default function OAuthProviderButtons({
       }
       googleApi.accounts.id.prompt((notification) => {
         if (notification?.isNotDisplayed?.()) {
-          onError?.(
-            'Google Sign-In popup was suppressed by the browser. Allow third-party sign-in or refresh once the Google button loads.'
-          );
+          onError?.('Google Sign-In popup was blocked by the browser. Please allow popups and try again.');
         }
       });
       return;
     }
-    onError?.('Google Identity Services SDK is still loading. Please check your internet connection and try again.');
+    onError?.('Google Sign-In is still loading. Please check your internet connection and try again.');
   };
 
   const handleGitHubClick = async () => {
-    if (providersLoaded && !githubConfigured) {
-      setSetupGuide((prev) => (prev === 'github' ? null : 'github'));
-      return;
-    }
-
     onStartLoading?.();
     try {
       sessionStorage.setItem('talentpath_oauth_redirect', redirectPath);
@@ -219,35 +184,12 @@ export default function OAuthProviderButtons({
       });
       window.location.assign(authorize_url);
     } catch (err) {
-      onError?.(err.message || 'GitHub Sign-In is currently unavailable.');
-    }
-  };
-
-  const callbackUrl =
-    typeof window !== 'undefined' ? `${window.location.origin}/login` : 'http://localhost:5173/login';
-
-  const handleCopyCallback = async () => {
-    try {
-      await navigator.clipboard.writeText(callbackUrl);
-      setCopiedCallback(true);
-      setTimeout(() => setCopiedCallback(false), 1800);
-    } catch {
-      // Ignore clipboard permission denial
-    }
-  };
-
-  const handleRefreshProviders = async () => {
-    setRefreshingProviders(true);
-    try {
-      await loadProviders();
-    } finally {
-      setRefreshingProviders(false);
+      onError?.(err.message || 'GitHub Sign-In is currently unavailable. Please sign in with email.');
     }
   };
 
   return (
     <div className="space-y-2.5">
-      {/* Google Sign-In */}
       <div className="w-full">
         {googleClientId && (
           <div
@@ -258,22 +200,16 @@ export default function OAuthProviderButtons({
         {!gsiButtonReady && (
           <button
             type="button"
-            onClick={handleGoogleFallbackClick}
+            onClick={handleGoogleClick}
             disabled={disabled}
             className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 text-slate-800 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5 transition-all shadow-xs cursor-pointer disabled:opacity-50 active:scale-[0.99]"
           >
             <GoogleIcon className="w-4 h-4 shrink-0" />
             <span>Continue with Google</span>
-            {providersLoaded && !googleClientId && (
-              <span className="ml-auto text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                Setup needed
-              </span>
-            )}
           </button>
         )}
       </div>
 
-      {/* GitHub Sign-In */}
       <button
         type="button"
         onClick={handleGitHubClick}
@@ -282,85 +218,7 @@ export default function OAuthProviderButtons({
       >
         <GitHubIcon className="w-4 h-4 shrink-0" />
         <span>Continue with GitHub</span>
-        {providersLoaded && !githubConfigured && (
-          <span className="ml-auto text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-200 border border-amber-400/30">
-            Setup needed
-          </span>
-        )}
       </button>
-
-      {/* Non-intrusive OAuth App Setup Guidance Card (when clicked before keys are added) */}
-      {setupGuide === 'github' && (
-        <div className="p-3.5 rounded-xl bg-amber-50/90 border border-amber-200 text-slate-800 text-xs space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 font-bold text-slate-900">
-              <Wrench className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span>Activate GitHub Sign-In (2 steps)</span>
-            </div>
-            <button
-              type="button"
-              onClick={handleRefreshProviders}
-              disabled={refreshingProviders}
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
-            >
-              <RefreshCw className={`w-3 h-3 ${refreshingProviders ? 'animate-spin' : ''}`} />
-              <span>Check Again</span>
-            </button>
-          </div>
-          <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-700 leading-relaxed">
-            <li>
-              Create an OAuth App in{' '}
-              <a
-                href="https://github.com/settings/developers"
-                target="_blank"
-                rel="noreferrer"
-                className="font-semibold text-emerald-700 hover:underline inline-flex items-center gap-0.5"
-              >
-                GitHub Developer Settings <ExternalLink className="w-2.5 h-2.5" />
-              </a>{' '}
-              using callback URL:
-              <div className="mt-1 flex items-center gap-1.5 bg-white border border-amber-200/80 rounded-lg px-2 py-1 font-mono text-[10px] text-slate-800">
-                <span className="truncate flex-1">{callbackUrl}</span>
-                <button
-                  type="button"
-                  onClick={handleCopyCallback}
-                  className="inline-flex items-center gap-1 text-emerald-700 font-sans font-semibold hover:underline shrink-0 cursor-pointer"
-                >
-                  {copiedCallback ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                  <span>{copiedCallback ? 'Copied' : 'Copy'}</span>
-                </button>
-              </div>
-            </li>
-            <li>
-              Paste <code className="px-1 py-0.5 rounded bg-white border border-amber-200/80">GITHUB_CLIENT_ID</code> and{' '}
-              <code className="px-1 py-0.5 rounded bg-white border border-amber-200/80">GITHUB_CLIENT_SECRET</code> into{' '}
-              <code className="px-1 py-0.5 rounded bg-white border border-amber-200/80">backend/.env</code>, save, and click{' '}
-              <strong>Check Again</strong>.
-            </li>
-          </ol>
-        </div>
-      )}
-
-      {setupGuide === 'google' && (
-        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 text-xs space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-bold text-slate-900">Activate Google Sign-In</span>
-            <button
-              type="button"
-              onClick={handleRefreshProviders}
-              disabled={refreshingProviders}
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
-            >
-              <RefreshCw className={`w-3 h-3 ${refreshingProviders ? 'animate-spin' : ''}`} />
-              <span>Check Again</span>
-            </button>
-          </div>
-          <p className="text-[11px] text-slate-600 leading-relaxed">
-            Add your Google Web Client ID to <code className="px-1 py-0.5 rounded bg-white border border-slate-200">GOOGLE_CLIENT_ID</code> in{' '}
-            <code className="px-1 py-0.5 rounded bg-white border border-slate-200">backend/.env</code> and click <strong>Check Again</strong>.
-          </p>
-        </div>
-      )}
     </div>
   );
 }

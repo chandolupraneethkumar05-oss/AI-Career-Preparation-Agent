@@ -438,9 +438,14 @@ def forgot_password(
     exposed_link: Optional[str] = None
 
     if raw_token and reset_record and user:
-        frontend_origin = (
-            os.getenv("FRONTEND_URL") or req.headers.get("origin") or ""
-        ).strip().rstrip("/")
+        req_origin = (req.headers.get("origin") or "").strip().rstrip("/")
+        allowed_origins = set(settings.get_cors_origins())
+        if req_origin and req_origin in allowed_origins:
+            frontend_origin = req_origin
+        else:
+            frontend_origin = str(
+                get_runtime_setting("FRONTEND_URL", "FRONTEND_URL") or "http://localhost:5173"
+            ).strip().rstrip("/")
         if smtp_ready:
             try:
                 send_password_reset_email(
@@ -462,7 +467,6 @@ def forgot_password(
                     logger.error("Failed to invalidate undelivered reset token reset_id=%s", reset_record.id)
         else:
             delivered_via = "email"
-            from ...core.config import settings
             allow_dev = False
             if not is_prod:
                 if os.getenv("PYTEST_CURRENT_TEST"):
@@ -807,10 +811,7 @@ def google_auth(
     if not google_client_id:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "Google Sign-In is not configured on this server yet. "
-                "Set GOOGLE_CLIENT_ID in backend/.env to enable Google authentication."
-            ),
+            detail="Google Sign-In is currently unavailable. Please sign in with email.",
         )
 
     try:
@@ -934,10 +935,7 @@ def start_github_oauth(payload: GitHubStartRequest):
     if not client_id or not client_secret:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "GitHub OAuth is not configured on this server yet. "
-                "Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in backend/.env with callback URL http://localhost:5173/login."
-            ),
+            detail="GitHub Sign-In is currently unavailable. Please sign in with email.",
         )
 
     redirect_uri = _resolve_safe_github_redirect_uri(payload.redirect_uri, configured_redirect)

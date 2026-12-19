@@ -488,7 +488,7 @@ def test_auth_providers_and_github_start_fail_closed(monkeypatch):
         json={"redirect_uri": "http://localhost:5173/login"},
     )
     assert unconfigured_res.status_code == 503
-    assert "GITHUB_CLIENT_ID" in unconfigured_res.json()["detail"]
+    assert "unavailable" in unconfigured_res.json()["detail"].lower()
 
     monkeypatch.setenv("GITHUB_CLIENT_ID", "gh_test_client_id")
     monkeypatch.setenv("GITHUB_CLIENT_SECRET", "gh_test_secret_123456")
