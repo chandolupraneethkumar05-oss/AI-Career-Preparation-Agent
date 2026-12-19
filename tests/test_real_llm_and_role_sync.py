@@ -107,13 +107,31 @@ class TestRealLLMAndRoleSync(unittest.TestCase):
     def test_06_fresh_user_has_zero_readiness_and_zero_evidences(self):
         """A brand new user with 0 interviews and 0 resumes must have overall_readiness=0 and total_evidences=0."""
         fresh_uid = "usr_pristine_candidate_999"
-        profile = get_user_skill_profile(self.db, user_id=fresh_uid)
+        existing = self.db.query(User).filter(User.id == fresh_uid).first()
+        if existing:
+            self.db.delete(existing)
+            self.db.commit()
+        fresh_user = User(
+            id=fresh_uid,
+            email="pristine999@test.com",
+            name="Pristine Candidate",
+            hashed_password="hashed_pass_test",
+        )
+        self.db.add(fresh_user)
+        self.db.commit()
+        try:
+            profile = get_user_skill_profile(self.db, user_id=fresh_uid)
 
-        self.assertEqual(profile.overall_readiness, 0)
-        self.assertEqual(profile.evidence_summary["total_evidences"], 0)
-        # Radar axes should all be 0 for an unrated candidate
-        for axis in profile.radar_data:
-            self.assertEqual(axis.score, 0)
+            self.assertEqual(profile.overall_readiness, 0)
+            self.assertEqual(profile.evidence_summary["total_evidences"], 0)
+            # Radar axes should all be 0 for an unrated candidate
+            for axis in profile.radar_data:
+                self.assertEqual(axis.score, 0)
+        finally:
+            cleanup = self.db.query(User).filter(User.id == fresh_uid).first()
+            if cleanup:
+                self.db.delete(cleanup)
+                self.db.commit()
 
     def test_07_question_vault_integration_into_interview(self):
         """Approved questions from the Question Vault are discovered and integrated into mock interviews."""

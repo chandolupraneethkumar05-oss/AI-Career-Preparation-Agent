@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useTheme } from '../context/ThemeContext';
+import React, { useContext, useState } from 'react';
+import { ThemeContext } from '../context/ThemeContext';
 
 /**
  * PerformanceChart
@@ -23,17 +23,14 @@ export default function PerformanceChart({
   const [hoveredIdx, setHoveredIdx] = useState(null);
 
   // Safe theme detection (fallback if rendered outside ThemeProvider in tests)
-  let isDark = false;
-  try {
-    const themeContext = useTheme();
-    isDark = Boolean(themeContext?.isDark);
-  } catch {
-    isDark = typeof document !== 'undefined' && (
-      document.documentElement.classList.contains('dark') ||
-      document.documentElement.getAttribute('data-theme') === 'dark' ||
-      document.documentElement.getAttribute('data-theme') === 'black'
-    );
-  }
+  const themeContext = useContext(ThemeContext);
+  const isDark = themeContext
+    ? Boolean(themeContext.isDark)
+    : typeof document !== 'undefined' && (
+        document.documentElement.classList.contains('dark') ||
+        document.documentElement.getAttribute('data-theme') === 'dark' ||
+        document.documentElement.getAttribute('data-theme') === 'black'
+      );
 
   if (!data || data.length === 0) return null;
 

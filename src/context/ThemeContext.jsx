@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { DEFAULT_THEME, THEMES, getThemeConfig, resolveEffectiveTheme, isValidTheme } from '../theme/themeConfig';
 import { storageService } from '../utils/storage/storageService';
 
-const ThemeContext = createContext(null);
+export const ThemeContext = createContext(null);
 
 export function ThemeProvider({ children }) {
   const [theme, setThemeState] = useState(() => {

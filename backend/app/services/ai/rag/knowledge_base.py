@@ -570,5 +570,26 @@ KNOWLEDGE_CHUNKS: List[Dict[str, Any]] = [
             "(3) Actively identify and bridge your personal skill gaps identified through ATS audits and mock interviews. "
             "(4) Consistency beats intensity: completing one small conceptual drill or mock question every day builds compounding career readiness."
         )
+    },
+
+    # ----------------------------------------------------
+    # 19. SYSTEM DESIGN
+    # ----------------------------------------------------
+    {
+        "id": "kb-sd-001",
+        "title": "Idempotency Keys and Safe Retries in Distributed Payment Systems",
+        "category": "System Design",
+        "topic": "Idempotency & Distributed Payments",
+        "difficulty": "Intermediate",
+        "applicable_roles": ["Software Engineer", "Backend Engineer", "Full-Stack Developer", "DevOps & Cloud Engineer", "Machine Learning Engineer"],
+        "source": "AI Career Knowledge Base",
+        "content": (
+            "In distributed systems, network timeouts and client retries can cause the same payment request to arrive multiple times. "
+            "Idempotency keys prevent duplicate payments by requiring clients to attach a unique identifier (such as a UUID) in a request header (for example, Idempotency-Key). "
+            "The server persists the key with a UNIQUE database constraint alongside the request payload hash and cached response inside an atomic transaction. "
+            "If a retried request arrives with the same idempotency key, the API returns the original recorded outcome without re-charging the customer, "
+            "while rejecting mismatched payloads with HTTP 409/422. Distributed locks or state machines (PENDING, SUCCEEDED, FAILED) further guard concurrent duplicate requests "
+            "across horizontally scaled workers."
+        )
     }
 ]
