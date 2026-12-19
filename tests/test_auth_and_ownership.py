@@ -299,7 +299,8 @@ class TestAuthAndTenantIsolation(unittest.TestCase):
         self.assertIn("Invalid or expired media playback ticket", stream_res.json()["detail"])
 
     def test_13_password_reset_token_not_exposed_in_response(self):
-        """Test forgot-password never leaks reset_token or reset_link in production/default mode."""
+        """Test forgot-password fails closed when SMTP is unconfigured in prod, and never leaks reset_token when SMTP succeeds."""
+        from unittest.mock import MagicMock
         email = "secure_reset@testauth.com"
         self.client.post("/api/auth/register", json={
             "name": "Reset Candidate",
@@ -307,17 +308,39 @@ class TestAuthAndTenantIsolation(unittest.TestCase):
             "password": "Password12345!"
         })
 
+        # Production with SMTP unconfigured -> fails closed 503
         with patch.dict(os.environ, {
             "ENVIRONMENT": "production",
-            "SECRET_KEY": "prod_super_secure_key_12345678901234567890"
+            "SECRET_KEY": "prod_super_secure_key_12345678901234567890",
+            "EMAIL_PROVIDER": "development",
+            "SMTP_HOST": "",
         }):
+            res_unconf = self.client.post("/api/auth/forgot-password", json={"email": email})
+            self.assertEqual(res_unconf.status_code, 503)
+            self.assertIsNone(res_unconf.json().get("reset_token"))
+
+        # Production with SMTP configured -> delivers via SMTP, never exposes reset_token/link
+        mock_server = MagicMock()
+        mock_cm = MagicMock()
+        mock_cm.__enter__.return_value = mock_server
+        with patch.dict(os.environ, {
+            "ENVIRONMENT": "production",
+            "SECRET_KEY": "prod_super_secure_key_12345678901234567890",
+            "EMAIL_PROVIDER": "smtp",
+            "SMTP_HOST": "smtp.gmail.com",
+            "SMTP_PORT": "587",
+            "SMTP_USER": "noreply@testauth.com",
+            "SMTP_PASSWORD": "test_smtp_password",
+            "EMAIL_FROM": "noreply@testauth.com",
+        }), patch("backend.app.services.email_service.smtplib.SMTP", return_value=mock_cm):
             res = self.client.post("/api/auth/forgot-password", json={"email": email})
             self.assertEqual(res.status_code, 200)
             data = res.json()
             self.assertTrue(data["success"])
             self.assertIsNone(data["reset_token"], "reset_token must not be exposed in production API responses")
             self.assertIsNone(data["reset_link"], "reset_link must not be exposed in production API responses")
-            self.assertEqual(data["delivered_via"], "email")
+            self.assertEqual(data["delivered_via"], "smtp")
+            mock_server.sendmail.assert_called_once()
 
     def test_14_user_enumeration_prevention_on_forgot_password(self):
         """Test forgot-password returns identical generic messaging for registered and unregistered emails."""
@@ -330,8 +353,9 @@ class TestAuthAndTenantIsolation(unittest.TestCase):
             "password": "Password12345!"
         })
 
-        res_reg = self.client.post("/api/auth/forgot-password", json={"email": registered_email})
-        res_unreg = self.client.post("/api/auth/forgot-password", json={"email": unregistered_email})
+        with patch.dict(os.environ, {"EMAIL_PROVIDER": "development"}):
+            res_reg = self.client.post("/api/auth/forgot-password", json={"email": registered_email})
+            res_unreg = self.client.post("/api/auth/forgot-password", json={"email": unregistered_email})
 
         self.assertEqual(res_reg.status_code, 200)
         self.assertEqual(res_unreg.status_code, 200)
@@ -343,13 +367,16 @@ class TestAuthAndTenantIsolation(unittest.TestCase):
 
     def test_15_forgot_password_rate_limiting(self):
         """Test that excessive forgot-password calls trigger HTTP 429 Too Many Requests."""
+        from backend.app.core.security import rate_limiter
+        rate_limiter.clear()
         email = "spam_test@testauth.com"
-        # Send 5 requests (the limit)
-        for _ in range(5):
-            self.client.post("/api/auth/forgot-password", json={"email": email})
+        with patch.dict(os.environ, {"EMAIL_PROVIDER": "development"}):
+            # Send 5 requests (the limit)
+            for _ in range(5):
+                self.client.post("/api/auth/forgot-password", json={"email": email})
 
-        # 6th request must trigger rate limit
-        res_limit = self.client.post("/api/auth/forgot-password", json={"email": email})
+            # 6th request must trigger rate limit
+            res_limit = self.client.post("/api/auth/forgot-password", json={"email": email})
         self.assertEqual(res_limit.status_code, 429)
         self.assertIn("Too many password reset requests", res_limit.json()["detail"])
 
@@ -719,8 +746,9 @@ class TestAuthAndTenantIsolation(unittest.TestCase):
         token = reg.json()["access_token"]
         headers = {"Authorization": f"Bearer {token}"}
 
-        # Dispatch test reminder
-        res_test = self.client.post("/api/reminders/test", headers=headers)
+        # Dispatch test reminder in isolated development mode (no live SMTP traffic)
+        with patch.dict(os.environ, {"EMAIL_PROVIDER": "development"}):
+            res_test = self.client.post("/api/reminders/test", headers=headers)
         self.assertEqual(res_test.status_code, 200)
 
         # Real reminder eligibility is NOT blocked by test reminder
@@ -922,11 +950,12 @@ class TestAuthAndTenantIsolation(unittest.TestCase):
             finally:
                 worker_db.close()
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
-            fut1 = executor.submit(run_worker_dispatch)
-            fut2 = executor.submit(run_worker_dispatch)
-            res1 = fut1.result()
-            res2 = fut2.result()
+        with patch.dict(os.environ, {"EMAIL_PROVIDER": "development"}):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+                fut1 = executor.submit(run_worker_dispatch)
+                fut2 = executor.submit(run_worker_dispatch)
+                res1 = fut1.result()
+                res2 = fut2.result()
 
         results = [res1, res2]
         # Exactly one worker claimed the dispatch (sent/development/failed) and the other was skipped due to atomic conditional lock
@@ -941,11 +970,12 @@ class TestAuthAndTenantIsolation(unittest.TestCase):
         failed_log.message = "Delivery failed previously"
         self.db.commit()
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
-            fut1 = executor.submit(run_worker_dispatch)
-            fut2 = executor.submit(run_worker_dispatch)
-            res1 = fut1.result()
-            res2 = fut2.result()
+        with patch.dict(os.environ, {"EMAIL_PROVIDER": "development"}):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+                fut1 = executor.submit(run_worker_dispatch)
+                fut2 = executor.submit(run_worker_dispatch)
+                res1 = fut1.result()
+                res2 = fut2.result()
 
         results_retry = [res1, res2]
         retry_dispatched = sum(1 for r in results_retry if r.get("status") in ["sent", "development", "failed"])

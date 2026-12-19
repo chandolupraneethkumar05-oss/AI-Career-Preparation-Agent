@@ -34,6 +34,9 @@ logger = logging.getLogger("main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Fail closed in production if insecure secrets or dev flags are active
+    settings.validate_production_secrets()
+
     # Startup: Initialize database tables & seed data
     logger.info("Initializing SQLite database tables and core taxonomy...")
     try:
@@ -106,6 +109,8 @@ async def add_security_headers(request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if request.url.path.startswith("/api/auth"):
+        response.headers.setdefault("Cache-Control", "no-store")
     return response
 
 

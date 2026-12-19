@@ -52,6 +52,8 @@ class UserUpdate(BaseModel):
 
 class UserResponse(UserBase):
     id: str
+    auth_provider: str = "email"
+    github_username: Optional[str] = None
     xp: int
     level: int
     streak: int

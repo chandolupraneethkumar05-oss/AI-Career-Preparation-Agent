@@ -1,10 +1,12 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import LoginPage from '../pages/LoginPage';
+import SignupPage from '../pages/SignupPage';
 import { AuthProvider } from '../context/AuthContext';
 import { authApi } from '../services/authApi';
+import { storageService } from '../utils/storage/storageService';
 
 describe('LoginPage Form Component', () => {
   beforeEach(() => {
@@ -116,5 +118,125 @@ describe('LoginPage Form Component', () => {
 
     expect(screen.getByText(/secure recovery session ready/i)).toBeInTheDocument();
     expect(screen.queryByPlaceholderText(/paste verification token from email/i)).not.toBeInTheDocument();
+  });
+
+  describe('Email & GitHub authentication flows', () => {
+    beforeEach(() => {
+      vi.restoreAllMocks();
+      localStorage.clear();
+      localStorage.setItem('talentpath_explicit_logout', 'true');
+      sessionStorage.clear();
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      localStorage.clear();
+      sessionStorage.clear();
+    });
+
+    it('renders both Continue with GitHub and Email login controls on LoginPage and SignupPage', () => {
+      const { unmount } = render(
+        <AuthProvider>
+          <MemoryRouter>
+            <LoginPage />
+          </MemoryRouter>
+        </AuthProvider>
+      );
+      expect(screen.getByRole('button', { name: /continue with github/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /sign in to cockpit/i })).toBeInTheDocument();
+      expect(screen.getByText(/or sign in with email/i)).toBeInTheDocument();
+      unmount();
+
+      render(
+        <AuthProvider>
+          <MemoryRouter>
+            <SignupPage />
+          </MemoryRouter>
+        </AuthProvider>
+      );
+      expect(screen.getByRole('button', { name: /continue with github/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /create candidate account/i })).toBeInTheDocument();
+      expect(screen.getByText(/or create with email/i)).toBeInTheDocument();
+    });
+
+    it('initiates GitHub OAuth on click and surfaces backend errors cleanly', async () => {
+      const startSpy = vi
+        .spyOn(authApi, 'startGithubOAuth')
+        .mockRejectedValueOnce(new Error('GitHub OAuth is not configured on this server yet.'));
+
+      render(
+        <AuthProvider>
+          <MemoryRouter>
+            <LoginPage />
+          </MemoryRouter>
+        </AuthProvider>
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /continue with github/i }));
+
+      await waitFor(() => {
+        expect(startSpy).toHaveBeenCalledWith({
+          redirectUri: `${window.location.origin}/login`,
+          redirectTo: '/dashboard',
+          expectedRole: 'candidate',
+        });
+      });
+
+      expect(
+        await screen.findByText(/github oauth is not configured on this server yet/i)
+      ).toBeInTheDocument();
+    });
+
+    it('completes GitHub OAuth callback when code and state query params are present', async () => {
+      const completeSpy = vi.spyOn(authApi, 'completeGithubOAuth').mockResolvedValue({
+        access_token: 'mock_github_jwt_token',
+        token_type: 'bearer',
+        is_demo: false,
+        user: {
+          id: 'usr_gh_001',
+          email: 'ghdev@example.com',
+          name: 'GitHub Dev',
+          role: 'Machine Learning Engineer',
+          account_role: 'candidate',
+          auth_provider: 'github',
+          github_username: 'ghdev',
+        },
+      });
+
+      render(
+        <AuthProvider>
+          <MemoryRouter initialEntries={['/login?code=gh_code_123&state=gh_state_123']}>
+            <LoginPage />
+          </MemoryRouter>
+        </AuthProvider>
+      );
+
+      await waitFor(() => {
+        expect(completeSpy).toHaveBeenCalledTimes(1);
+        expect(completeSpy).toHaveBeenCalledWith({
+          code: 'gh_code_123',
+          state: 'gh_state_123',
+          redirectUri: `${window.location.origin}/login`,
+        });
+      });
+
+      await waitFor(() => {
+        expect(storageService.getToken()).toBe('mock_github_jwt_token');
+        expect(storageService.getCurrentUser()?.authProvider).toBe('github');
+        expect(storageService.getCurrentUser()?.githubUsername).toBe('ghdev');
+      });
+    });
+
+    it('displays OAuth error_description when GitHub returns an error query param', async () => {
+      render(
+        <AuthProvider>
+          <MemoryRouter initialEntries={['/login?error=access_denied&error_description=User%20cancelled%20GitHub%20login']}>
+            <LoginPage />
+          </MemoryRouter>
+        </AuthProvider>
+      );
+
+      expect(await screen.findByText(/user cancelled github login/i)).toBeInTheDocument();
+    });
   });
 });

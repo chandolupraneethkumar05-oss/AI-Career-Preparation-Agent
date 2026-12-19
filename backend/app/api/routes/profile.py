@@ -64,10 +64,20 @@ def update_candidate_profile(
     if update_data.name is not None:
         user.name = update_data.name
     if update_data.target_role is not None:
+        if update_data.target_role.strip().lower() in {"admin", "administrator", "service", "system", "superuser", "root"}:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Privileged roles cannot be assigned through profile updates.",
+            )
         user.target_role = update_data.target_role
         if update_data.role is None:
             user.role = update_data.target_role
     if update_data.role is not None:
+        if update_data.role.strip().lower() in {"admin", "administrator", "service", "system", "superuser", "root"}:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Privileged roles cannot be assigned through profile updates.",
+            )
         user.role = update_data.role
         if update_data.target_role is None:
             user.target_role = update_data.role

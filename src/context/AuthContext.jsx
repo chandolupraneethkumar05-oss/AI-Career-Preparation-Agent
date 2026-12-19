@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { MOCK_USER } from '../data/mockData';
 import { storageService, STORAGE_KEYS } from '../utils/storage/storageService';
 import { API_BASE_URL, ensureAuthToken } from '../services/apiConfig';
+import { authApi } from '../services/authApi';
 
 const AuthContext = createContext(null);
 
@@ -74,12 +75,15 @@ export function AuthProvider({ children }) {
         .catch(() => {});
     } else {
       // Auto-ensure demo token on initial visit ONLY if candidate did not explicitly log out
+      // and is not actively completing an OAuth callback exchange.
       const isExplicitLogout = typeof window !== 'undefined' && localStorage.getItem('talentpath_explicit_logout') === 'true';
-      if (!isExplicitLogout) {
+      const searchParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+      const isOAuthCallback = Boolean(searchParams && searchParams.get('code') && searchParams.get('state'));
+      if (!isExplicitLogout && !isOAuthCallback) {
         ensureAuthToken().then((fresh) => {
           if (fresh) {
-            const demoUser = storageService.getCurrentUser();
-            if (demoUser) setUser(demoUser);
+            const currentUser = storageService.getCurrentUser();
+            if (currentUser) setUser(currentUser);
           }
         }).catch(() => {});
       }
@@ -89,6 +93,32 @@ export function AuthProvider({ children }) {
       storageService.hydrateFromBackend(user.id).catch(() => {});
     }
   }, [user?.id]);
+
+  const persistAuthenticatedSession = useCallback((data, { fallbackTargetRole = 'Machine Learning Engineer', isDemo = false } = {}) => {
+    if (typeof window !== 'undefined') localStorage.removeItem('talentpath_explicit_logout');
+    storageService.setToken(data.access_token);
+
+    const authenticatedUser = {
+      id: data.user.id,
+      name: data.user.name,
+      email: data.user.email,
+      targetRole: data.user.target_role || data.user.role || fallbackTargetRole,
+      role: data.user.role || fallbackTargetRole,
+      authProvider: data.user.auth_provider || 'email',
+      githubUsername: data.user.github_username || null,
+      xp: data.user.xp || 0,
+      level: data.user.level || 1,
+      streak: data.user.streak || 0,
+      avatar: MOCK_USER.avatar,
+      feedbackLanguage: 'en',
+      ...(isDemo ? { isDemo: true } : {})
+    };
+
+    setUser(authenticatedUser);
+    storageService.saveCurrentUser(authenticatedUser);
+    storageService.saveProfile(authenticatedUser, authenticatedUser.id);
+    return authenticatedUser;
+  }, []);
 
   const login = useCallback(async (email, password) => {
     setIsLoading(true);
@@ -106,33 +136,27 @@ export function AuthProvider({ children }) {
       }
 
       const data = await res.json();
-      if (typeof window !== 'undefined') localStorage.removeItem('talentpath_explicit_logout');
-      storageService.setToken(data.access_token);
-
-      const authenticatedUser = {
-        id: data.user.id,
-        name: data.user.name,
-        email: data.user.email,
-        targetRole: data.user.target_role || data.user.role || 'Machine Learning Engineer',
-        role: data.user.role || 'Machine Learning Engineer',
-        xp: data.user.xp || 0,
-        level: data.user.level || 1,
-        streak: data.user.streak || 0,
-        avatar: MOCK_USER.avatar,
-        feedbackLanguage: 'en'
-      };
-
-      setUser(authenticatedUser);
-      storageService.saveCurrentUser(authenticatedUser);
-      storageService.saveProfile(authenticatedUser, authenticatedUser.id);
-      return authenticatedUser;
+      return persistAuthenticatedSession(data);
     } catch (err) {
       console.error('[AuthContext] Login error:', err);
       throw err;
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [persistAuthenticatedSession]);
+
+  const loginWithGithubCode = useCallback(async (code, state, redirectUri) => {
+    setIsLoading(true);
+    try {
+      const data = await authApi.completeGithubOAuth({ code, state, redirectUri });
+      return persistAuthenticatedSession(data);
+    } catch (err) {
+      console.error('[AuthContext] GitHub login error:', err);
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [persistAuthenticatedSession]);
 
   const loginAsDemo = useCallback(async () => {
     setIsLoading(true);
@@ -147,30 +171,9 @@ export function AuthProvider({ children }) {
       }
 
       const data = await res.json();
-      if (typeof window !== 'undefined') localStorage.removeItem('talentpath_explicit_logout');
-      storageService.setToken(data.access_token);
-
-      const demoUser = {
-        id: data.user.id,
-        name: data.user.name,
-        email: data.user.email,
-        targetRole: data.user.target_role || data.user.role || 'Machine Learning Engineer',
-        role: data.user.role || 'Machine Learning Engineer',
-        xp: data.user.xp || 0,
-        level: data.user.level || 1,
-        streak: data.user.streak || 0,
-        avatar: MOCK_USER.avatar,
-        feedbackLanguage: 'en',
-        isDemo: true
-      };
-
-      setUser(demoUser);
-      storageService.saveCurrentUser(demoUser);
-      storageService.saveProfile(demoUser, demoUser.id);
-      return demoUser;
+      return persistAuthenticatedSession(data, { isDemo: true });
     } catch (err) {
       console.warn('[AuthContext] Demo login backend offline fallback:', err);
-      // Offline fallback
       const fallbackUser = {
         id: 'user-001',
         name: 'Demo Candidate',
@@ -189,7 +192,7 @@ export function AuthProvider({ children }) {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [persistAuthenticatedSession]);
 
   const signup = useCallback(async (name, email, password, targetRole) => {
     setIsLoading(true);
@@ -212,33 +215,16 @@ export function AuthProvider({ children }) {
       }
 
       const data = await res.json();
-      if (typeof window !== 'undefined') localStorage.removeItem('talentpath_explicit_logout');
-      storageService.setToken(data.access_token);
-
-      const newUser = {
-        id: data.user.id,
-        name: data.user.name,
-        email: data.user.email,
-        targetRole: data.user.target_role || targetRole || 'Machine Learning Engineer',
-        role: data.user.role || targetRole || 'Machine Learning Engineer',
-        xp: 0,
-        level: 1,
-        streak: 0,
-        avatar: MOCK_USER.avatar,
-        feedbackLanguage: 'en'
-      };
-
-      setUser(newUser);
-      storageService.saveCurrentUser(newUser);
-      storageService.saveProfile(newUser, newUser.id);
-      return newUser;
+      return persistAuthenticatedSession(data, {
+        fallbackTargetRole: targetRole || 'Machine Learning Engineer'
+      });
     } catch (err) {
       console.error('[AuthContext] Registration error:', err);
       throw err;
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [persistAuthenticatedSession]);
 
   const logout = useCallback(async () => {
     const token = storageService.getToken();
@@ -304,6 +290,7 @@ export function AuthProvider({ children }) {
         isLoading,
         login,
         loginAsDemo,
+        loginWithGithubCode,
         signup,
         logout,
         addXP,

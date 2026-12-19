@@ -3,9 +3,15 @@ Core Configuration Settings
 AI Career Preparation Agent
 """
 
+import json
+import logging
 import os
+import sys
 from pathlib import Path
-from pydantic import BaseModel
+from typing import Any
+from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -22,29 +28,85 @@ except ImportError:
 
 DEFAULT_DB_PATH = BASE_DIR / "career_agent.db"
 
+_DEFAULT_CORS_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+    "http://localhost:3000",
+    "http://localhost:80",
+    "http://localhost",
+    "http://127.0.0.1",
+]
+
+_INSECURE_DEV_SECRETS = {
+    "career-agent-dev-secret-key-3f9b2d8e4a7c1b5a9e8f2c6d0a4b7e1f",
+    "secret",
+    "changeme",
+    "jwt_secret",
+    "dev_secret",
+    "your-secret-key",
+    "replace-me",
+    "generate_with_python_secrets_token_hex_32",
+    "",
+}
+
+
+def _parse_str_list(value: Any) -> list[str]:
+    if isinstance(value, list):
+        return [str(v).strip() for v in value if str(v).strip()]
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return []
+        if raw.startswith("["):
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    return [str(v).strip() for v in parsed if str(v).strip()]
+            except ValueError:
+                pass
+        return [item.strip() for item in raw.split(",") if item.strip()]
+    return []
+
+
+def _parse_bool(value: Any, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    raw = str(value).strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
+def _parse_int(value: Any, default: int) -> int:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
 
 def _parse_cors_origins() -> list[str]:
-    raw = os.getenv("CORS_ORIGINS")
+    raw = os.getenv("CORS_ORIGINS") or os.getenv("BACKEND_CORS_ORIGINS")
     if raw:
-        origins = [o.strip() for o in raw.split(",") if o.strip()]
+        origins = _parse_str_list(raw)
         if origins:
             return origins
-    return [
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:4173",
-        "http://127.0.0.1:4173",
-        "http://localhost:3000",
-        "http://localhost:80",
-        "http://localhost",
-        "http://127.0.0.1",
-    ]
+    return list(_DEFAULT_CORS_ORIGINS)
 
 
 class Settings(BaseModel):
     PROJECT_NAME: str = "AI Career Preparation Agent API"
     VERSION: str = "1.0.0"
     API_PREFIX: str = "/api"
+    ENVIRONMENT: str = Field(
+        default_factory=lambda: os.getenv("ENVIRONMENT", os.getenv("APP_ENV", "development")).strip().lower()
+    )
+    DEBUG: bool = Field(default_factory=lambda: _parse_bool(os.getenv("DEBUG"), False))
 
     # SQLite Database Configuration (Always resolve to canonical backend/career_agent.db)
     DATABASE_URL: str = (
@@ -60,9 +122,81 @@ class Settings(BaseModel):
     )
 
     # CORS settings - scoped specifically to frontend Vite and preview hosts
-    CORS_ORIGINS: list[str] = _parse_cors_origins()
+    CORS_ORIGINS: list[str] = Field(default_factory=_parse_cors_origins)
+    FRONTEND_URL: str = Field(
+        default_factory=lambda: os.getenv("FRONTEND_URL", "http://localhost:5173").strip()
+    )
 
-    # Security API Key for Password Reset Authorization
+    # JWT & Session Configuration (ProtocolShield-aligned)
+    JWT_SECRET_KEY: str = Field(
+        default_factory=lambda: (os.getenv("SECRET_KEY") or os.getenv("JWT_SECRET_KEY") or "").strip()
+    )
+    JWT_ALGORITHM: str = Field(
+        default_factory=lambda: os.getenv("JWT_ALGORITHM", "HS256").strip() or "HS256"
+    )
+    JWT_ISSUER: str = Field(
+        default_factory=lambda: os.getenv("JWT_ISSUER", "career-agent-api").strip() or "career-agent-api"
+    )
+    JWT_AUDIENCE: str = Field(
+        default_factory=lambda: os.getenv("JWT_AUDIENCE", "career-agent-client").strip() or "career-agent-client"
+    )
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(
+        default_factory=lambda: _parse_int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES"), 60 * 24 * 7)
+    )
+    PASSWORD_RESET_EXPIRE_MINUTES: int = Field(
+        default_factory=lambda: _parse_int(os.getenv("PASSWORD_RESET_EXPIRE_MINUTES"), 30)
+    )
+
+    # Demo & Development Security Guardrails
+    ENABLE_DEMO_SEEDING: bool = Field(
+        default_factory=lambda: _parse_bool(os.getenv("ENABLE_DEMO_SEEDING"), True)
+    )
+    ENABLE_DEMO_LOGIN: bool = Field(
+        default_factory=lambda: _parse_bool(os.getenv("ENABLE_DEMO_LOGIN"), True)
+    )
+    EXPOSE_DEV_RESET_TOKEN: bool = Field(
+        default_factory=lambda: _parse_bool(
+            os.getenv("EXPOSE_DEV_RESET_TOKEN", os.getenv("ALLOW_DEV_PASSWORD_RESET_TOKEN")),
+            False,
+        )
+    )
+
+    # Trusted Reverse Proxies
+    TRUSTED_PROXIES: list[str] = Field(
+        default_factory=lambda: _parse_str_list(os.getenv("TRUSTED_PROXIES")) or ["127.0.0.1", "::1"]
+    )
+
+    # GitHub OAuth 2.0 Configuration
+    GITHUB_CLIENT_ID: str = Field(
+        default_factory=lambda: os.getenv("GITHUB_CLIENT_ID", "").strip()
+    )
+    GITHUB_CLIENT_SECRET: str = Field(
+        default_factory=lambda: os.getenv("GITHUB_CLIENT_SECRET", "").strip()
+    )
+    GITHUB_REDIRECT_URI: str = Field(
+        default_factory=lambda: os.getenv("GITHUB_REDIRECT_URI", "").strip()
+    )
+
+    # SMTP Email Delivery Configuration (ProtocolShield-aligned, replaces Resend)
+    EMAIL_PROVIDER: str = Field(
+        default_factory=lambda: (os.getenv("EMAIL_PROVIDER") or os.getenv("EMAIL_MODE") or "").strip().lower()
+    )
+    EMAIL_FROM: str = Field(
+        default_factory=lambda: (
+            os.getenv("EMAIL_FROM") or os.getenv("SMTP_FROM") or os.getenv("SMTP_USER") or ""
+        ).strip()
+    )
+    SMTP_HOST: str = Field(default_factory=lambda: os.getenv("SMTP_HOST", "").strip())
+    SMTP_PORT: int = Field(default_factory=lambda: _parse_int(os.getenv("SMTP_PORT"), 587))
+    SMTP_USER: str = Field(default_factory=lambda: os.getenv("SMTP_USER", "").strip())
+    SMTP_PASSWORD: str = Field(default_factory=lambda: os.getenv("SMTP_PASSWORD", "").strip())
+    SMTP_USE_TLS: bool = Field(default_factory=lambda: _parse_bool(os.getenv("SMTP_USE_TLS"), True))
+    SMTP_SENDER_NAME: str = Field(
+        default_factory=lambda: os.getenv("SMTP_SENDER_NAME", "AI Career Preparation Agent").strip()
+        or "AI Career Preparation Agent"
+    )
+
+    # Legacy Security API Key field retained for settings compatibility
     PASSWORD_RESET_API_KEY: str = os.getenv("PASSWORD_RESET_API_KEY", os.getenv("RESET_PASSWORD_API_KEY", "")).strip()
 
     # Dedicated Per-Interview-Mode AI API Keys
@@ -82,5 +216,107 @@ class Settings(BaseModel):
     # Dedicated Resume ATS Score AI API Key
     RESUME_ATS_API_KEY: str = os.getenv("RESUME_ATS_API_KEY", os.getenv("ATS_SCORE_API_KEY", "")).strip()
 
+    def is_production(self) -> bool:
+        return (self.ENVIRONMENT or "development").lower().strip() in {"production", "prod", "staging"}
+
+    def get_cors_origins(self) -> list[str]:
+        origins = [o.rstrip("/") for o in self.CORS_ORIGINS if o and o.strip()]
+        frontend = (self.FRONTEND_URL or "").strip().rstrip("/")
+        if frontend and frontend != "*" and frontend not in origins:
+            origins.append(frontend)
+        if self.is_production() and frontend and "localhost" not in frontend and "127.0.0.1" not in frontend:
+            if set(self.CORS_ORIGINS) == set(_DEFAULT_CORS_ORIGINS):
+                origins = [frontend]
+        return origins
+
+    def validate_production_secrets(self) -> None:
+        """
+        Validates that production environments are not started with insecure
+        default secrets or unsafe flags. Called during application startup.
+        Raises SystemExit in production when configuration is unsafe.
+        """
+        if self.is_production():
+            if self.DEBUG:
+                logger.critical("[STARTUP FAILURE] DEBUG must be False in production.")
+                sys.exit(1)
+            if self.EXPOSE_DEV_RESET_TOKEN:
+                logger.critical(
+                    "[STARTUP FAILURE] Insecure reset-token configuration detected: "
+                    "EXPOSE_DEV_RESET_TOKEN must be False in production environments."
+                )
+                sys.exit(1)
+            if "*" in self.TRUSTED_PROXIES:
+                logger.critical(
+                    "[STARTUP FAILURE] TRUSTED_PROXIES cannot contain wildcard '*' in production."
+                )
+                sys.exit(1)
+            if "*" in self.CORS_ORIGINS:
+                logger.critical(
+                    "[STARTUP FAILURE] CORS_ORIGINS cannot contain wildcard '*' when credentials are enabled."
+                )
+                sys.exit(1)
+            secret = (self.JWT_SECRET_KEY or os.getenv("SECRET_KEY") or os.getenv("JWT_SECRET_KEY") or "").strip()
+            if secret.lower() in _INSECURE_DEV_SECRETS or len(secret) < 32 or len(set(secret)) < 8:
+                logger.critical(
+                    "[STARTUP FAILURE] Production environment requires a strong SECRET_KEY / JWT_SECRET_KEY "
+                    "(at least 32 random characters). Generate with: python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+                )
+                sys.exit(1)
+            if not (self.SMTP_HOST or "").strip():
+                logger.warning(
+                    "[CONFIG WARNING] SMTP_HOST is not configured in production; "
+                    "self-service password reset emails will return HTTP 503 until configured."
+                )
+
 
 settings = Settings()
+
+_TRACKED_ENV_KEYS = (
+    "ENVIRONMENT",
+    "APP_ENV",
+    "DEBUG",
+    "SECRET_KEY",
+    "JWT_SECRET_KEY",
+    "JWT_ALGORITHM",
+    "JWT_ISSUER",
+    "JWT_AUDIENCE",
+    "ACCESS_TOKEN_EXPIRE_MINUTES",
+    "PASSWORD_RESET_EXPIRE_MINUTES",
+    "ENABLE_DEMO_SEEDING",
+    "ENABLE_DEMO_LOGIN",
+    "EXPOSE_DEV_RESET_TOKEN",
+    "ALLOW_DEV_PASSWORD_RESET_TOKEN",
+    "TRUSTED_PROXIES",
+    "FRONTEND_URL",
+    "EMAIL_PROVIDER",
+    "EMAIL_MODE",
+    "EMAIL_FROM",
+    "SMTP_FROM",
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "SMTP_USER",
+    "SMTP_PASSWORD",
+    "SMTP_USE_TLS",
+    "SMTP_SENDER_NAME",
+    "GITHUB_CLIENT_ID",
+    "GITHUB_CLIENT_SECRET",
+    "GITHUB_REDIRECT_URI",
+)
+_INITIAL_ENV_SNAPSHOT = {k: os.environ.get(k) for k in _TRACKED_ENV_KEYS}
+
+
+def get_runtime_setting(attr: str, *env_keys: str) -> Any:
+    """
+    Resolves a configuration setting supporting both test-time `os.environ` patches
+    and direct `monkeypatch.setattr(settings, ...)` overrides.
+    """
+    for key in env_keys:
+        current_val = os.environ.get(key)
+        if current_val != _INITIAL_ENV_SNAPSHOT.get(key):
+            return current_val
+    return getattr(settings, attr)
+
+
+def is_runtime_production() -> bool:
+    env = str(get_runtime_setting("ENVIRONMENT", "ENVIRONMENT", "APP_ENV") or "development").strip().lower()
+    return env in {"production", "prod", "staging"}

@@ -33,7 +33,62 @@ const parseErrorDetail = (data, fallback) => {
 
 export const authApi = {
   /**
-   * Request password recovery token & email dispatch
+   * Query active authentication providers (Email, GitHub OAuth, SMTP, Demo)
+   */
+  async getProviders() {
+    const res = await fetch(`${API_BASE_URL}/auth/providers`);
+    if (!res.ok) {
+      return { email: true, github: false, smtp: false, demo: true };
+    }
+    return res.json();
+  },
+
+  /**
+   * Initiate GitHub OAuth 2.0 flow and receive GitHub authorize URL
+   */
+  async startGithubOAuth({ redirectUri, redirectTo = '/dashboard', expectedRole = null } = {}) {
+    const res = await fetch(`${API_BASE_URL}/auth/github/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        redirect_uri: redirectUri || undefined,
+        redirect_to: redirectTo,
+        expected_role: expectedRole || undefined
+      })
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(parseErrorDetail(err, 'GitHub Sign-In is currently unavailable.'));
+    }
+
+    return res.json();
+  },
+
+  /**
+   * Complete GitHub OAuth 2.0 callback exchange for an app session JWT
+   */
+  async completeGithubOAuth({ code, state, redirectUri } = {}) {
+    const res = await fetch(`${API_BASE_URL}/auth/github/callback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code,
+        state,
+        redirect_uri: redirectUri || undefined
+      })
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(parseErrorDetail(err, 'GitHub authentication failed. Please try again.'));
+    }
+
+    return res.json();
+  },
+
+  /**
+   * Request password recovery token & email dispatch via SMTP
    */
   async forgotPassword(email) {
     const cleanEmail = (email || '').trim().toLowerCase();

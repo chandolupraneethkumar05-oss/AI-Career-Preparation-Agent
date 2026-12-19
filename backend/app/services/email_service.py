@@ -1,19 +1,143 @@
 """
-Email Service & Notification Dispatcher Abstraction
+Email Service & Transactional SMTP Dispatcher
 AI Career Preparation Agent
+
+ProtocolShield-aligned email delivery architecture using standard SMTP (TLS/SSL)
+with safe Development Console fallback when SMTP is unconfigured in non-production.
+Never logs raw reset tokens, credentials, or SMTP passwords.
 """
 
-import os
-import smtplib
+import html
 import logging
+import smtplib
 from abc import ABC, abstractmethod
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timezone
-from typing import Dict, Any, Optional
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from typing import Any, Dict, Optional
+from urllib.parse import quote
+
+from ..core.config import get_runtime_setting
 
 logger = logging.getLogger("email_service")
-logging.basicConfig(level=logging.INFO)
+
+
+class EmailDeliveryError(Exception):
+    """Raised when SMTP email delivery is unconfigured or fails."""
+
+
+def _resolve_smtp_config() -> Dict[str, Any]:
+    """Resolves active SMTP configuration dynamically from runtime settings / environment."""
+    provider = str(get_runtime_setting("EMAIL_PROVIDER", "EMAIL_PROVIDER", "EMAIL_MODE") or "").strip().lower()
+    host = str(get_runtime_setting("SMTP_HOST", "SMTP_HOST") or "").strip()
+    raw_port = get_runtime_setting("SMTP_PORT", "SMTP_PORT")
+    try:
+        port = int(str(raw_port).strip()) if raw_port is not None and str(raw_port).strip() else 587
+    except (TypeError, ValueError):
+        port = 587
+    user = str(get_runtime_setting("SMTP_USER", "SMTP_USER") or "").strip()
+    password = str(get_runtime_setting("SMTP_PASSWORD", "SMTP_PASSWORD") or "").strip()
+    sender = str(
+        get_runtime_setting("EMAIL_FROM", "EMAIL_FROM", "SMTP_FROM", "SMTP_USER") or ""
+    ).strip()
+    sender_name = str(
+        get_runtime_setting("SMTP_SENDER_NAME", "SMTP_SENDER_NAME") or "AI Career Preparation Agent"
+    ).strip() or "AI Career Preparation Agent"
+    raw_tls = get_runtime_setting("SMTP_USE_TLS", "SMTP_USE_TLS")
+    if isinstance(raw_tls, bool):
+        use_tls = raw_tls
+    elif raw_tls is None or str(raw_tls).strip() == "":
+        use_tls = port != 465
+    else:
+        use_tls = str(raw_tls).strip().lower() in ("true", "1", "yes", "on")
+    if port == 465 and raw_tls is None:
+        use_tls = False
+
+    return {
+        "provider": provider,
+        "host": host,
+        "port": port,
+        "user": user,
+        "password": password,
+        "sender": sender,
+        "sender_name": sender_name,
+        "use_tls": use_tls,
+    }
+
+
+def is_email_configured() -> bool:
+    """
+    Returns True only when SMTP email delivery is configured with host and sender address.
+    Explicit EMAIL_PROVIDER/EMAIL_MODE='development' returns False.
+    """
+    cfg = _resolve_smtp_config()
+    provider = cfg["provider"]
+    if provider == "development":
+        return False
+    if provider and provider != "smtp":
+        return False
+    return bool(cfg["host"] and cfg["sender"])
+
+
+def build_password_reset_url(reset_token: str, frontend_origin: str = "") -> str:
+    """Builds a safe frontend password-reset deep link matching LoginPage (?reset_token=...)."""
+    candidate_origin = (frontend_origin or "").strip().rstrip("/")
+    if not (
+        candidate_origin.startswith(("https://", "http://"))
+        and not any(c in candidate_origin for c in ('"', "'", "<", ">", " "))
+    ):
+        candidate_origin = str(
+            get_runtime_setting("FRONTEND_URL", "FRONTEND_URL") or "http://localhost:5173"
+        ).strip().rstrip("/")
+        if not candidate_origin.startswith(("https://", "http://")):
+            candidate_origin = "http://localhost:5173"
+    return f"{candidate_origin}/login?reset_token={quote(reset_token, safe='')}"
+
+
+def build_password_reset_bodies(
+    reset_token: str,
+    candidate_name: str = "Candidate",
+    frontend_origin: str = "",
+    ttl_minutes: Optional[int] = None,
+) -> tuple[str, str, str]:
+    """Constructs subject, plain-text, and HTML bodies for password reset emails."""
+    if ttl_minutes is None:
+        raw_ttl = get_runtime_setting("PASSWORD_RESET_EXPIRE_MINUTES", "PASSWORD_RESET_EXPIRE_MINUTES")
+        try:
+            ttl_minutes = int(raw_ttl) if raw_ttl is not None else 30
+        except (TypeError, ValueError):
+            ttl_minutes = 30
+
+    safe_name = html.escape(candidate_name or "Candidate")
+    reset_url = build_password_reset_url(reset_token, frontend_origin=frontend_origin)
+    escaped_url = html.escape(reset_url, quote=True)
+    escaped_token = html.escape(reset_token)
+
+    subject = "Reset Your AI Career Preparation Agent Password"
+    plain_text = (
+        f"Hello {candidate_name or 'Candidate'},\n\n"
+        "We received a request to reset your AI Career Preparation Agent password.\n\n"
+        f"Reset link (expires in {ttl_minutes} minutes):\n{reset_url}\n\n"
+        f"Or enter this single-use verification token in the Reset Password modal:\n{reset_token}\n\n"
+        "If you did not request this reset, you can safely ignore this email."
+    )
+    html_body = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 580px; margin: 0 auto; padding: 24px; background: #0F172A; color: #F8FAFC; border-radius: 16px;">
+        <h2 style="color: #10B981; margin-bottom: 8px;">AI Career Preparation Agent</h2>
+        <h3 style="color: #F8FAFC; margin-top: 0;">Password Reset Instructions</h3>
+        <p style="color: #94A3B8; font-size: 14px; line-height: 1.6;">
+            Hello {safe_name}, we received a request to reset your password. Click the button below or paste the single-use verification token into the Reset Password form within the next {ttl_minutes} minutes:
+        </p>
+        <p style="margin: 20px 0;">
+            <a href="{escaped_url}" style="display: inline-block; background: #10B981; color: #FFFFFF; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 14px;">Reset Password Now</a>
+        </p>
+        <div style="margin: 20px 0; background: #1E293B; padding: 14px; border-radius: 8px; font-family: monospace; font-size: 12px; word-break: break-all; color: #38BDF8;">
+            {escaped_token}
+        </div>
+        <p style="color: #64748B; font-size: 12px;">If you did not request this reset, you can safely ignore this email.</p>
+    </div>
+    """
+    return subject, plain_text, html_body
 
 
 class BaseEmailService(ABC):
@@ -75,15 +199,10 @@ class BaseEmailService(ABC):
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #0B0C1E; padding: 32px 12px;">
     <tr>
       <td align="center">
-        <!-- Main Card Container -->
         <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width: 600px; width: 100%; background: linear-gradient(135deg, #191A3A 0%, #151630 100%); border: 1px solid #7C3AED; border-radius: 16px; overflow: hidden; box-shadow: 0 20px 40px rgba(0,0,0,0.6);">
-          
-          <!-- Top Accent Bar -->
           <tr>
             <td style="height: 4px; background: linear-gradient(90deg, #7C3AED, #06B6D4);"></td>
           </tr>
-
-          <!-- Header Section -->
           <tr>
             <td style="padding: 28px 32px 20px; border-bottom: 1px solid rgba(124, 58, 237, 0.25);">
               <table role="presentation" width="100%">
@@ -105,8 +224,6 @@ class BaseEmailService(ABC):
               </table>
             </td>
           </tr>
-
-          <!-- Greeting & Context -->
           <tr>
             <td style="padding: 28px 32px 16px;">
               <p style="margin: 0 0 14px; font-size: 15px; line-height: 1.6; color: #E2E8F0;">
@@ -117,8 +234,6 @@ class BaseEmailService(ABC):
               </p>
             </td>
           </tr>
-
-          <!-- Challenge Prompt Box -->
           <tr>
             <td style="padding: 0 32px 24px;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background: rgba(11, 12, 30, 0.7); border: 1px solid rgba(6, 182, 212, 0.35); border-radius: 12px; padding: 20px;">
@@ -138,8 +253,6 @@ class BaseEmailService(ABC):
               </table>
             </td>
           </tr>
-
-          <!-- Action Button -->
           <tr>
             <td align="center" style="padding: 0 32px 32px;">
               <a href="{cta_url}" style="display: inline-block; padding: 14px 32px; background: linear-gradient(135deg, #7C3AED 0%, #06B6D4 100%); color: #FFFFFF; font-size: 14px; font-weight: 800; text-decoration: none; border-radius: 10px; box-shadow: 0 8px 20px rgba(124, 58, 237, 0.35); letter-spacing: 0.3px;">
@@ -150,8 +263,6 @@ class BaseEmailService(ABC):
               </div>
             </td>
           </tr>
-
-          <!-- Footer -->
           <tr>
             <td style="padding: 20px 32px; background: #0F1026; border-top: 1px solid rgba(124, 58, 237, 0.15); text-align: center;">
               <p style="margin: 0 0 6px; font-size: 12px; color: #94A3B8;">
@@ -162,7 +273,6 @@ class BaseEmailService(ABC):
               </p>
             </td>
           </tr>
-
         </table>
       </td>
     </tr>
@@ -175,7 +285,7 @@ class DevelopmentEmailService(BaseEmailService):
     """
     Simulated development mode email service.
     Logs structured notifications to terminal console and creates preview records
-    without requiring a paid email API or external credentials.
+    without requiring SMTP credentials.
     """
 
     def send_email(
@@ -216,9 +326,8 @@ class DevelopmentEmailService(BaseEmailService):
             f"Complete this 5-minute drill to earn +50 XP and protect your {current_streak}-day streak!"
         )
 
-        now_iso = datetime.now().isoformat()
+        now_iso = datetime.now(timezone.utc).isoformat()
 
-        # Structured development console log (safe for Windows cp1252 consoles)
         safe_subject = computed_subject.encode("ascii", "replace").decode("ascii")
         safe_prompt = drill_prompt.encode("ascii", "replace").decode("ascii")
         safe_title = drill_title.encode("ascii", "replace").decode("ascii")
@@ -249,7 +358,6 @@ class DevelopmentEmailService(BaseEmailService):
             "explanation": "Simulated in Development Mode. Full HTML rendered and logged to terminal without SMTP dispatch."
         }
 
-
     def send_generic_email(
         self,
         recipient_email: str,
@@ -264,7 +372,7 @@ class DevelopmentEmailService(BaseEmailService):
             print(f"Timestamp: {now_iso}")
             print(f"Recipient: {recipient_email}")
             print(f"Subject:   {subject}")
-            print("Status:    Simulated in Development Mode")
+            print("Status:    Simulated in Development Mode (No SMTP credentials configured)")
             print("=" * 80 + "\n")
         except Exception:
             pass
@@ -281,19 +389,51 @@ class DevelopmentEmailService(BaseEmailService):
 
 class SMTPEmailService(BaseEmailService):
     """
-    Real SMTP delivery service using TLS/SSL credentials from environment.
+    Production SMTP delivery service using TLS/SSL credentials from environment.
+    ProtocolShield-aligned implementation supporting port 587 STARTTLS and port 465 SSL.
     """
 
     def __init__(self):
-        self.host = os.getenv("SMTP_HOST", "").strip()
-        self.port = int(os.getenv("SMTP_PORT", "587"))
-        self.user = os.getenv("SMTP_USER", "").strip()
-        self.password = os.getenv("SMTP_PASSWORD", "").strip()
-        self.sender = os.getenv("SMTP_FROM", os.getenv("SMTP_USER", "noreply@career-agent.dev")).strip()
-        self.sender_name = os.getenv("SMTP_SENDER_NAME", "TalentPath AI").strip()
-        self.use_tls = os.getenv("SMTP_USE_TLS", "true").strip().lower() in ("true", "1", "yes")
-        if self.port == 465:
-            self.use_tls = False
+        cfg = _resolve_smtp_config()
+        self.host = cfg["host"]
+        self.port = cfg["port"]
+        self.user = cfg["user"]
+        self.password = cfg["password"]
+        self.sender = cfg["sender"] or "noreply@career-agent.dev"
+        self.sender_name = cfg["sender_name"]
+        self.use_tls = cfg["use_tls"]
+
+    def _refresh_config(self) -> None:
+        cfg = _resolve_smtp_config()
+        self.host = cfg["host"] or self.host
+        self.port = cfg["port"]
+        self.user = cfg["user"]
+        self.password = cfg["password"]
+        self.sender = cfg["sender"] or self.sender
+        self.sender_name = cfg["sender_name"]
+        self.use_tls = cfg["use_tls"]
+
+    def _dispatch_smtp_message(self, recipient_email: str, msg: MIMEMultipart) -> None:
+        self._refresh_config()
+        if not self.host:
+            raise EmailDeliveryError("SMTP_HOST is not configured.")
+        if not self.sender:
+            raise EmailDeliveryError("EMAIL_FROM / SMTP_USER is not configured.")
+
+        if self.port == 465 and not self.use_tls:
+            with smtplib.SMTP_SSL(self.host, self.port, timeout=12) as server:
+                if self.user and self.password:
+                    server.login(self.user, self.password)
+                server.sendmail(self.sender, [recipient_email], msg.as_string())
+        else:
+            with smtplib.SMTP(self.host, self.port, timeout=12) as server:
+                server.ehlo()
+                if self.use_tls:
+                    server.starttls()
+                    server.ehlo()
+                if self.user and self.password:
+                    server.login(self.user, self.password)
+                server.sendmail(self.sender, [recipient_email], msg.as_string())
 
     def send_email(
         self,
@@ -328,30 +468,19 @@ class SMTPEmailService(BaseEmailService):
             f"Complete it here: {cta_url}\n"
         )
 
-        now_iso = datetime.now().isoformat()
+        now_iso = datetime.now(timezone.utc).isoformat()
 
         try:
+            self._refresh_config()
             msg = MIMEMultipart("alternative")
             msg["Subject"] = computed_subject
-            msg["From"] = self.sender
+            msg["From"] = f"{self.sender_name} <{self.sender}>" if self.sender_name else self.sender
             msg["To"] = recipient_email
+            msg.attach(MIMEText(plain_text, "plain", "utf-8"))
+            msg.attach(MIMEText(html_content, "html", "utf-8"))
 
-            part1 = MIMEText(plain_text, "plain")
-            part2 = MIMEText(html_content, "html")
-            msg.attach(part1)
-            msg.attach(part2)
-
-            if self.use_tls:
-                server = smtplib.SMTP(self.host, self.port, timeout=12)
-                server.starttls()
-            else:
-                server = smtplib.SMTP_SSL(self.host, self.port, timeout=12)
-            if self.user and self.password:
-                server.login(self.user, self.password)
-            server.sendmail(self.sender, [recipient_email], msg.as_string())
-            server.quit()
-
-            logger.info(f"Successfully sent live SMTP email to {recipient_email}")
+            self._dispatch_smtp_message(recipient_email, msg)
+            logger.info("Successfully sent live SMTP email to %s", recipient_email)
             return {
                 "status": "sent",
                 "delivered": True,
@@ -365,7 +494,7 @@ class SMTPEmailService(BaseEmailService):
                 "explanation": f"Delivered via live SMTP ({self.host}:{self.port})"
             }
         except Exception as exc:
-            logger.error(f"SMTP email dispatch failed: {exc}")
+            logger.error("SMTP email dispatch failed: %s", type(exc).__name__)
             return {
                 "status": "failed",
                 "delivered": False,
@@ -376,9 +505,8 @@ class SMTPEmailService(BaseEmailService):
                 "bodyPreview": plain_text[:200] + "...",
                 "htmlContent": html_content,
                 "timestamp": now_iso,
-                "explanation": f"SMTP dispatch failed: {str(exc)}"
+                "explanation": f"SMTP dispatch failed: {type(exc).__name__}"
             }
-
 
     def send_generic_email(
         self,
@@ -387,175 +515,63 @@ class SMTPEmailService(BaseEmailService):
         html_body: str,
         plain_text: Optional[str] = None
     ) -> Dict[str, Any]:
+        self._refresh_config()
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
-        msg["From"] = f"{self.sender_name} <{self.sender}>"
+        msg["From"] = f"{self.sender_name} <{self.sender}>" if self.sender_name else self.sender
         msg["To"] = recipient_email
         if plain_text:
             msg.attach(MIMEText(plain_text, "plain", "utf-8"))
         msg.attach(MIMEText(html_body, "html", "utf-8"))
         try:
-            if self.use_tls:
-                server = smtplib.SMTP(self.host, self.port, timeout=12)
-                server.starttls()
-            else:
-                server = smtplib.SMTP_SSL(self.host, self.port, timeout=12)
-            if self.user and self.password:
-                server.login(self.user, self.password)
-            server.sendmail(self.sender, [recipient_email], msg.as_string())
-            server.quit()
+            self._dispatch_smtp_message(recipient_email, msg)
             return {"status": "sent", "delivered": True, "email_sent": True, "mode": "smtp", "recipient": recipient_email}
         except Exception as exc:
-            return {"status": "failed", "delivered": False, "email_sent": False, "mode": "smtp", "error": str(exc)}
+            logger.error("SMTP generic email dispatch failed: %s", type(exc).__name__)
+            return {"status": "failed", "delivered": False, "email_sent": False, "mode": "smtp", "error": type(exc).__name__}
 
 
-class ResendEmailService(BaseEmailService):
+def send_password_reset_email(
+    recipient_email: str,
+    reset_token: str,
+    candidate_name: str = "Candidate",
+    frontend_origin: str = "",
+) -> None:
     """
-    Live transactional email service powered by Resend REST API.
-    Sends responsive HTML streak reminders and practice notifications.
+    Delivers password-reset link and single-use verification token strictly via SMTP.
+    Raises EmailDeliveryError on unconfigured provider or SMTP failure without exposing secrets or raw tokens.
     """
+    if not is_email_configured():
+        raise EmailDeliveryError("SMTP email delivery is not configured.")
 
-    def __init__(self, api_key: Optional[str] = None, sender: Optional[str] = None):
-        self.api_key = api_key or os.getenv("RESEND_API_KEY")
-        self.sender = sender or os.getenv("RESEND_FROM", "onboarding@resend.dev")
-        self.from_email = self.sender
+    subject, plain_text, html_body = build_password_reset_bodies(
+        reset_token=reset_token,
+        candidate_name=candidate_name,
+        frontend_origin=frontend_origin,
+    )
+    smtp_service = SMTPEmailService()
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = f"{smtp_service.sender_name} <{smtp_service.sender}>" if smtp_service.sender_name else smtp_service.sender
+    msg["To"] = recipient_email
+    msg.attach(MIMEText(plain_text, "plain", "utf-8"))
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
 
-    def send_email(
-        self,
-        recipient_email: str,
-        candidate_name: str,
-        target_role: str,
-        current_streak: int,
-        drill_title: str,
-        drill_prompt: str,
-        primary_skill: str,
-        subject: Optional[str] = None,
-        cta_url: str = "http://localhost:5173/daily-challenge"
-    ) -> Dict[str, Any]:
-        now_iso = datetime.utcnow().isoformat() + "Z"
-        computed_subject = subject or f"🎯 Your Daily {primary_skill} Drill is Ready — Keep Your Streak Alive!"
-        html_content = self.build_html_template(
-            candidate_name=candidate_name,
-            target_role=target_role,
-            current_streak=current_streak,
-            drill_title=drill_title,
-            drill_prompt=drill_prompt,
-            primary_skill=primary_skill,
-            cta_url=cta_url
-        )
-        plain_text = (
-            f"Hi {candidate_name},\n\n"
-            f"Your daily {primary_skill} drill is ready: {drill_title}\n\n"
-            f"Prompt: {drill_prompt}\n\n"
-            f"Practice now: {cta_url}"
-        )
-
-        if not self.api_key:
-            logger.warning("Resend API key missing; falling back to simulated mode.")
-            return {
-                "status": "simulated",
-                "delivered": True,
-                "email_sent": False,
-                "mode": "resend_simulated",
-                "recipient": recipient_email,
-                "subject": computed_subject,
-                "bodyPreview": plain_text[:200] + "...",
-                "htmlContent": html_content,
-                "timestamp": now_iso,
-                "explanation": "Simulated (no RESEND_API_KEY)"
-            }
-
-        try:
-            import urllib.request
-            import json
-
-            url = "https://api.resend.com/emails"
-            headers = {
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-                "User-Agent": "CareerPrep/1.0"
-            }
-            payload = {
-                "from": self.sender,
-                "to": [recipient_email],
-                "subject": computed_subject,
-                "html": html_content
-            }
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers=headers,
-                method="POST"
-            )
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                email_id = data.get("id", "resend_ok")
-                logger.info(f"Successfully sent Resend email to {recipient_email} (ID: {email_id})")
-                return {
-                    "status": "sent",
-                    "delivered": True,
-                    "email_sent": True,
-                    "mode": "resend",
-                    "id": email_id,
-                    "recipient": recipient_email,
-                    "subject": computed_subject,
-                    "bodyPreview": plain_text[:200] + "...",
-                    "htmlContent": html_content,
-                    "timestamp": now_iso,
-                    "explanation": f"Delivered via Resend REST API (ID: {email_id})"
-                }
-        except Exception as exc:
-            logger.error(f"Resend email dispatch failed: {exc}")
-            return {
-                "status": "failed",
-                "delivered": False,
-                "email_sent": False,
-                "mode": "resend",
-                "recipient": recipient_email,
-                "subject": computed_subject,
-                "bodyPreview": plain_text[:200] + "...",
-                "htmlContent": html_content,
-                "timestamp": now_iso,
-                "explanation": f"Resend dispatch failed: {str(exc)}"
-            }
-
-
-    def send_generic_email(
-        self,
-        recipient_email: str,
-        subject: str,
-        html_body: str,
-        plain_text: Optional[str] = None
-    ) -> Dict[str, Any]:
-        url = "https://api.resend.com/emails"
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json"
-        }
-        payload = {
-            "from": self.from_email,
-            "to": [recipient_email],
-            "subject": subject,
-            "html": html_body
-        }
-        if plain_text:
-            payload["text"] = plain_text
-        try:
-            req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=12) as response:
-                if response.status in [200, 201]:
-                    data = json.loads(response.read().decode("utf-8"))
-                    return {"status": "sent", "delivered": True, "email_sent": True, "mode": "resend", "id": data.get("id"), "recipient": recipient_email}
-        except Exception as exc:
-            return {"status": "failed", "delivered": False, "email_sent": False, "mode": "resend", "error": str(exc)}
-        return {"status": "failed", "delivered": False, "email_sent": False, "mode": "resend"}
+    try:
+        smtp_service._dispatch_smtp_message(recipient_email, msg)
+        logger.info("Password reset email delivered via SMTP to %s", recipient_email)
+    except EmailDeliveryError:
+        raise
+    except (smtplib.SMTPException, OSError) as exc:
+        logger.error("Password reset SMTP delivery failed: %s", type(exc).__name__)
+        raise EmailDeliveryError("SMTP email provider is currently unavailable.") from exc
 
 
 class CascadingEmailService(BaseEmailService):
     """
-    High-availability email dispatcher that tries primary provider (e.g. Resend),
-    automatically falling back to secondary (e.g. SMTP) or safe Development logger
-    if delivery encounters authentication, unverified domain, or network issues.
+    High-availability email dispatcher that tries primary provider (e.g. SMTP),
+    automatically falling back to secondary or safe Development logger
+    if delivery encounters network or configuration issues.
     """
 
     def __init__(self, services):
@@ -570,7 +586,7 @@ class CascadingEmailService(BaseEmailService):
                     return res
                 last_res = res
             except Exception as exc:
-                logger.warning(f"CascadingEmailService: {type(s).__name__} send_email failed: {exc}")
+                logger.warning("CascadingEmailService: %s send_email failed: %s", type(s).__name__, type(exc).__name__)
         return last_res or self.services[-1].send_email(*args, **kwargs)
 
     def send_generic_email(self, *args, **kwargs) -> Dict[str, Any]:
@@ -582,39 +598,29 @@ class CascadingEmailService(BaseEmailService):
                     return res
                 last_res = res
             except Exception as exc:
-                logger.warning(f"CascadingEmailService: {type(s).__name__} send_generic_email failed: {exc}")
+                logger.warning("CascadingEmailService: %s send_generic_email failed: %s", type(s).__name__, type(exc).__name__)
         return last_res or self.services[-1].send_generic_email(*args, **kwargs)
 
 
 def get_email_service() -> BaseEmailService:
     """
-    Factory selecting high-availability EmailService with automatic fallback:
-    1. Resend API (if RESEND_API_KEY is configured)
-    2. SMTP Service (if SMTP_HOST, SMTP_USER, SMTP_PASSWORD are configured)
-    3. Development Email Service (safe console logging & database auditing)
+    Factory selecting SMTP email delivery with safe Development fallback:
+    1. SMTP Service (when EMAIL_PROVIDER/EMAIL_MODE='smtp' or SMTP credentials are configured)
+    2. Development Email Service (safe console logging & database auditing)
     """
-    mode = os.getenv("EMAIL_MODE", "").strip().lower()
-    has_resend = bool(os.getenv("RESEND_API_KEY"))
-    has_smtp = bool(os.getenv("SMTP_HOST") and (os.getenv("SMTP_USER") or os.getenv("SMTP_PORT")))
+    cfg = _resolve_smtp_config()
+    mode = cfg["provider"]
 
-    if mode == "resend" and has_resend:
-        return ResendEmailService()
-    if mode == "smtp" and has_smtp:
-        return SMTPEmailService()
     if mode == "development":
         return DevelopmentEmailService()
+    if mode == "smtp":
+        if is_email_configured():
+            return SMTPEmailService()
+        return DevelopmentEmailService()
 
-    # Multi-provider cascade
-    providers = []
-    if has_resend:
-        providers.append(ResendEmailService())
-    if has_smtp:
-        providers.append(SMTPEmailService())
-    providers.append(DevelopmentEmailService())
-
-    if len(providers) == 1:
-        return providers[0]
-    return CascadingEmailService(providers)
+    if is_email_configured():
+        return SMTPEmailService()
+    return DevelopmentEmailService()
 
 
 # Global default email service instance

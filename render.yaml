@@ -16,7 +16,13 @@ services:
         value: sqlite:////app/data/career_agent.db
       - key: SECRET_KEY
         generateValue: true
-      - key: PASSWORD_RESET_API_KEY
+      - key: ENVIRONMENT
+        value: production
+      - key: EXPOSE_DEV_RESET_TOKEN
+        value: "false"
+      - key: TRUSTED_PROXIES
+        value: 127.0.0.1,::1
+      - key: FRONTEND_URL
         sync: false
       - key: OPENAI_API_KEY
         sync: false
@@ -26,7 +32,25 @@ services:
         sync: false
       - key: GROQ_API_KEY
         sync: false
-      - key: RESEND_API_KEY
+      - key: EMAIL_PROVIDER
+        value: smtp
+      - key: EMAIL_FROM
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_USE_TLS
+        value: "true"
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_REDIRECT_URI
         sync: false
       - key: INTERVIEW_TEXT_API_KEY
         sync: false

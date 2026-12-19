@@ -35,7 +35,12 @@ class User(Base):
     name = Column(String(128), nullable=False)
     hashed_password = Column(String(256), nullable=True)
     role = Column(String(64), default="AIML Engineer")
+    account_role = Column(String(32), default="candidate", nullable=False)
+    auth_provider = Column(String(32), default="email", nullable=False)
+    github_id = Column(String(64), unique=True, nullable=True, index=True)
+    github_username = Column(String(128), nullable=True)
     target_role = Column(String(64), default="Machine Learning Engineer")
+    token_version = Column(Integer, default=1, nullable=False)
     xp = Column(Integer, default=0, nullable=False)
     level = Column(Integer, default=1, nullable=False)
     streak = Column(Integer, default=0, nullable=False)
@@ -65,20 +70,55 @@ class User(Base):
     weekly_reports = relationship("WeeklyReport", back_populates="user", cascade="all, delete-orphan")
     weekly_goals = relationship("WeeklyGoal", back_populates="user", cascade="all, delete-orphan")
     product_feedbacks = relationship("ProductFeedback", back_populates="user", cascade="all, delete-orphan")
+    password_resets = relationship("PasswordReset", back_populates="user", cascade="all, delete-orphan")
+    revoked_tokens = relationship("RevokedToken", back_populates="user", cascade="all, delete-orphan")
 
 
 class RevokedToken(Base):
     """
     Server-side revocation blocklist for invalidated bearer tokens.
-    Stores cryptographic SHA-256 hash of revoked tokens for constant-time rejection upon logout.
+    Stores cryptographic SHA-256 hash and JTI of revoked tokens for constant-time rejection upon logout.
     """
     __tablename__ = "revoked_tokens"
 
     id = Column(String(64), primary_key=True, index=True)  # SHA-256 hex digest of the raw bearer token
+    jti = Column(String(64), nullable=True, index=True)
     user_id = Column(String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     revoked_at = Column(DateTime, default=utc_now, nullable=False)
     expires_at = Column(Integer, nullable=False, index=True)  # Token expiration timestamp for pruning
     token_preview = Column(String(32), nullable=True)  # Safe non-sensitive token prefix for audit logging
+
+    user = relationship("User", back_populates="revoked_tokens")
+
+
+class PasswordReset(Base):
+    """
+    Single-use, time-limited password reset tokens stored strictly as SHA-256 hashes.
+    Matches ProtocolShield two-step password recovery architecture.
+    """
+    __tablename__ = "password_resets"
+
+    id = Column(String(64), primary_key=True, index=True)
+    user_id = Column(String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    email = Column(String(128), nullable=False, index=True)
+    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    used = Column(Boolean, default=False, nullable=False, index=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+
+    user = relationship("User", back_populates="password_resets")
+
+
+class ConsumedOAuthState(Base):
+    """
+    Single-use OAuth CSRF state registry preventing replay of authorization callback states.
+    """
+    __tablename__ = "consumed_oauth_states"
+
+    state_hash = Column(String(64), primary_key=True, index=True)
+    provider = Column(String(32), default="github", nullable=False)
+    consumed_at = Column(DateTime, default=utc_now, nullable=False)
+    expires_at = Column(Integer, nullable=False, index=True)
 
 
 class ConsumedStreamTicket(Base):

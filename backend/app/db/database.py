@@ -232,6 +232,25 @@ def init_db() -> None:
                     conn.exec_driver_sql("ALTER TABLE users ADD COLUMN streak_recovery_used_at DATETIME")
                 if "hashed_password" not in user_cols:
                     conn.exec_driver_sql("ALTER TABLE users ADD COLUMN hashed_password VARCHAR(256)")
+                if "account_role" not in user_cols:
+                    conn.exec_driver_sql("ALTER TABLE users ADD COLUMN account_role VARCHAR(32) NOT NULL DEFAULT 'candidate'")
+                if "token_version" not in user_cols:
+                    conn.exec_driver_sql("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1")
+                if "auth_provider" not in user_cols:
+                    conn.exec_driver_sql("ALTER TABLE users ADD COLUMN auth_provider VARCHAR(32) NOT NULL DEFAULT 'email'")
+                if "github_id" not in user_cols:
+                    conn.exec_driver_sql("ALTER TABLE users ADD COLUMN github_id VARCHAR(64)")
+                    conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_github_id ON users(github_id)")
+                if "github_username" not in user_cols:
+                    conn.exec_driver_sql("ALTER TABLE users ADD COLUMN github_username VARCHAR(128)")
+                conn.commit()
+
+            cursor = conn.exec_driver_sql("PRAGMA table_info(revoked_tokens)")
+            revoked_cols = [row[1] for row in cursor.fetchall()]
+            if revoked_cols:
+                if "jti" not in revoked_cols:
+                    conn.exec_driver_sql("ALTER TABLE revoked_tokens ADD COLUMN jti VARCHAR(64)")
+                    conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_revoked_tokens_jti ON revoked_tokens(jti)")
                 conn.commit()
 
             # Ensure multi-worker idempotency for daily reminders

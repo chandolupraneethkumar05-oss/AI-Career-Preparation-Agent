@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { 
   Sparkles, 
@@ -7,23 +7,30 @@ import {
   Eye, 
   EyeOff, 
   ArrowRight, 
-  UserCheck, 
   AlertCircle, 
   CheckCircle2, 
   Mic, 
   X, 
   KeyRound, 
   ShieldCheck,
-  ChevronRight
+  Loader2
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { authApi } from '../services/authApi';
-import { Loader2 } from 'lucide-react';
+
+function GitHubIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+      <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12Z" />
+    </svg>
+  );
+}
 
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { login, loginAsDemo, isLoading } = useAuth();
+  const { login, loginAsDemo, loginWithGithubCode } = useAuth();
+  const githubCallbackHandledRef = useRef(false);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -47,16 +54,67 @@ export default function LoginPage() {
   const [isResettingPassword, setIsResettingPassword] = useState(false);
   const [passwordResetSuccess, setPasswordResetSuccess] = useState(false);
 
-  // Check for reset_token query parameter in URL on mount
+  // Check for reset_token or GitHub OAuth callback (?code=...&state=...) on mount
   useEffect(() => {
-    const token = new URLSearchParams(location.search).get('reset_token');
+    const params = new URLSearchParams(location.search);
+    const token = params.get('reset_token');
     if (token) {
       setResetToken(token.trim());
       setHasAutoToken(true);
       setResetSent(true);
       setShowForgotModal(true);
+      return;
     }
-  }, [location.search]);
+
+    const oauthError = params.get('error');
+    if (oauthError) {
+      const desc = params.get('error_description') || 'GitHub sign-in was cancelled or denied.';
+      setAuthStatus('error');
+      setErrorMessage(desc);
+      navigate('/login', { replace: true });
+      return;
+    }
+
+    const code = params.get('code');
+    const state = params.get('state');
+    if (code && state && !githubCallbackHandledRef.current) {
+      githubCallbackHandledRef.current = true;
+      setAuthStatus('loading');
+      setErrorMessage('');
+      const redirectUri = `${window.location.origin}/login`;
+      const storedRedirect = sessionStorage.getItem('talentpath_oauth_redirect') || '/dashboard';
+
+      loginWithGithubCode(code, state, redirectUri)
+        .then(() => {
+          sessionStorage.removeItem('talentpath_oauth_redirect');
+          setAuthStatus('success');
+          setTimeout(() => {
+            navigate(storedRedirect, { replace: true });
+          }, 450);
+        })
+        .catch((err) => {
+          setAuthStatus('error');
+          setErrorMessage(err.message || 'GitHub sign-in failed. Please try again.');
+          navigate('/login', { replace: true });
+        });
+    }
+  }, [location.search, loginWithGithubCode, navigate]);
+
+  const handleGitHubLogin = async () => {
+    setAuthStatus('loading');
+    setErrorMessage('');
+    try {
+      sessionStorage.setItem('talentpath_oauth_redirect', redirectPath);
+      const { authorize_url } = await authApi.startGithubOAuth({
+        redirectUri: `${window.location.origin}/login`,
+        redirectTo: redirectPath,
+        expectedRole: activeRole
+      });
+      window.location.assign(authorize_url);
+    } catch (err) {
+      triggerErrorShake(err.message || 'GitHub Sign-In is currently unavailable.');
+    }
+  };
 
   // Extract redirect query parameter if present
   const queryParams = new URLSearchParams(location.search);
@@ -371,7 +429,7 @@ export default function LoginPage() {
               Welcome Back 👋
             </h1>
             <p className="text-xs sm:text-sm text-slate-500">
-              Sign in to access your interview cockpit and readiness roadmap.
+              Sign in with your email or GitHub account to access your interview cockpit.
             </p>
           </div>
 
@@ -392,36 +450,48 @@ export default function LoginPage() {
             </div>
           )}
 
-          {/* 1-Click Demo Fast Track */}
-          <button
-            type="button"
-            onClick={handleDemoLogin}
-            disabled={authStatus === 'loading' || authStatus === 'success'}
-            className="w-full p-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 flex items-center justify-between transition-all group cursor-pointer hover:border-slate-300"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
-                <Sparkles className="w-3.5 h-3.5" />
+          {/* Primary OAuth & Demo Access */}
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={handleGitHubLogin}
+              disabled={authStatus === 'loading' || authStatus === 'success'}
+              className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5 transition-all shadow-sm cursor-pointer disabled:opacity-50 active:scale-[0.99]"
+            >
+              <GitHubIcon className="w-4 h-4 shrink-0" />
+              <span>Continue with GitHub</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDemoLogin}
+              disabled={authStatus === 'loading' || authStatus === 'success'}
+              className="w-full p-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 flex items-center justify-between transition-all group cursor-pointer hover:border-slate-300"
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
+                  <Sparkles className="w-3.5 h-3.5" />
+                </div>
+                <div className="text-left">
+                  <span className="text-xs font-bold text-slate-900 block group-hover:text-emerald-600 transition-colors">
+                    Instant Demo Access
+                  </span>
+                  <span className="text-[10px] text-slate-500">
+                    Pre-configured mock interviews, resume diagnostic & roadmap
+                  </span>
+                </div>
               </div>
-              <div className="text-left">
-                <span className="text-xs font-bold text-slate-900 block group-hover:text-emerald-600 transition-colors">
-                  Instant Demo Access
-                </span>
-                <span className="text-[10px] text-slate-500">
-                  Pre-configured mock interviews, resume diagnostic & roadmap
-                </span>
-              </div>
-            </div>
-            <span className="text-xs font-bold text-emerald-600 flex items-center group-hover:translate-x-0.5 transition-transform">
-              Enter →
-            </span>
-          </button>
+              <span className="text-xs font-bold text-emerald-600 flex items-center group-hover:translate-x-0.5 transition-transform">
+                Enter →
+              </span>
+            </button>
+          </div>
 
           {/* Subtle Divider */}
           <div className="relative flex items-center justify-center">
             <div className="w-full border-t border-slate-200"></div>
             <span className="absolute px-3 bg-white text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              or continue with email
+              or sign in with email
             </span>
           </div>
 

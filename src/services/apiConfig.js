@@ -38,6 +38,14 @@ export async function ensureAuthToken(force = false) {
       });
       if (res.ok) {
         const data = await res.json();
+        // Guard against overwriting an authenticated session or explicit logout that raced in flight
+        const raceToken = storageService.getToken();
+        if (raceToken) {
+          return raceToken;
+        }
+        if (typeof window !== 'undefined' && localStorage.getItem('talentpath_explicit_logout') === 'true') {
+          return null;
+        }
         if (data.access_token) {
           storageService.setToken(data.access_token);
           if (data.user) {

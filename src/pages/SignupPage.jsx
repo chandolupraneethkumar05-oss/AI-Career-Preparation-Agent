@@ -15,6 +15,15 @@ import {
   ShieldCheck 
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { authApi } from '../services/authApi';
+
+function GitHubIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+      <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12Z" />
+    </svg>
+  );
+}
 
 const TARGET_ROLES = [
   'Machine Learning Engineer',
@@ -29,7 +38,7 @@ const TARGET_ROLES = [
 export default function SignupPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { signup, loginAsDemo, isLoading } = useAuth();
+  const { signup, loginAsDemo } = useAuth();
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -98,6 +107,22 @@ export default function SignupPage() {
       }, 650);
     } catch (err) {
       triggerErrorShake('Could not launch demo sandbox. Please try again.');
+    }
+  };
+
+  const handleGitHubSignup = async () => {
+    setAuthStatus('loading');
+    setErrorMessage('');
+    try {
+      sessionStorage.setItem('talentpath_oauth_redirect', redirectPath);
+      const { authorize_url } = await authApi.startGithubOAuth({
+        redirectUri: `${window.location.origin}/login`,
+        redirectTo: redirectPath,
+        expectedRole: activeRole
+      });
+      window.location.assign(authorize_url);
+    } catch (err) {
+      triggerErrorShake(err.message || 'GitHub Sign-In is currently unavailable.');
     }
   };
 
@@ -299,7 +324,7 @@ export default function SignupPage() {
               Create Account 🚀
             </h1>
             <p className="text-xs sm:text-sm text-slate-500">
-              Join TalentPath to start your calibrated mock interview simulations.
+              Join TalentPath with email or GitHub to start your mock interview simulations.
             </p>
           </div>
 
@@ -311,30 +336,42 @@ export default function SignupPage() {
             </div>
           )}
 
-          {/* 1-Click Demo Fast Track */}
-          <button
-            type="button"
-            onClick={handleDemoAccess}
-            disabled={authStatus === 'loading' || authStatus === 'success'}
-            className="w-full p-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 flex items-center justify-between transition-all group cursor-pointer hover:border-slate-300"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
-                <Sparkles className="w-3.5 h-3.5" />
+          {/* GitHub OAuth & Demo Access */}
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={handleGitHubSignup}
+              disabled={authStatus === 'loading' || authStatus === 'success'}
+              className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5 transition-all shadow-sm cursor-pointer disabled:opacity-50 active:scale-[0.99]"
+            >
+              <GitHubIcon className="w-4 h-4 shrink-0" />
+              <span>Continue with GitHub</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDemoAccess}
+              disabled={authStatus === 'loading' || authStatus === 'success'}
+              className="w-full p-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 flex items-center justify-between transition-all group cursor-pointer hover:border-slate-300"
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
+                  <Sparkles className="w-3.5 h-3.5" />
+                </div>
+                <div className="text-left">
+                  <span className="text-xs font-bold text-slate-900 block group-hover:text-emerald-600 transition-colors">
+                    Instant Demo Access
+                  </span>
+                  <span className="text-[10px] text-slate-500">
+                    Pre-configured mock interviews, resume diagnostic & roadmap
+                  </span>
+                </div>
               </div>
-              <div className="text-left">
-                <span className="text-xs font-bold text-slate-900 block group-hover:text-emerald-600 transition-colors">
-                  Instant Demo Access
-                </span>
-                <span className="text-[10px] text-slate-500">
-                  Pre-configured mock interviews, resume diagnostic & roadmap
-                </span>
-              </div>
-            </div>
-            <span className="text-xs font-bold text-emerald-600 flex items-center group-hover:translate-x-0.5 transition-transform">
-              Enter →
-            </span>
-          </button>
+              <span className="text-xs font-bold text-emerald-600 flex items-center group-hover:translate-x-0.5 transition-transform">
+                Enter →
+              </span>
+            </button>
+          </div>
 
           {/* Subtle Divider */}
           <div className="relative flex items-center justify-center">

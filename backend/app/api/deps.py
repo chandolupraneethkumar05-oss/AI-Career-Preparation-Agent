@@ -22,6 +22,23 @@ def get_token_from_header(authorization: Optional[str] = Header(None)) -> Option
     return None
 
 
+def _verify_token_version(user: User, payload: dict) -> None:
+    """
+    Validates that the JWT's token_version matches the user's current token_version.
+    Ensures password resets, role changes, and logout-all actions immediately invalidate prior JWTs.
+    """
+    user_tv = getattr(user, "token_version", 1)
+    if user_tv is None:
+        user_tv = 1
+    jwt_tv = payload.get("token_version", 1)
+    if isinstance(jwt_tv, bool) or not isinstance(jwt_tv, int) or jwt_tv != user_tv:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has been revoked due to recent security credentials change. Please log in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
 def get_optional_current_user(
     request: Request = None,
     authorization: Optional[str] = Header(None),
@@ -29,7 +46,7 @@ def get_optional_current_user(
 ) -> Optional[User]:
     """
     Attempts to resolve authenticated user from Bearer token.
-    Validates token signature, expiration, and server-side revocation against database.
+    Validates token signature, expiration, token_version, and server-side revocation against database.
     Returns User if valid token is provided, or None if no authorization credentials were supplied.
     If an authorization header IS provided but is invalid, expired, or revoked, strictly raises HTTP 401
     to prevent sensitive endpoints from silently treating forged or expired tokens as anonymous access.
@@ -62,6 +79,7 @@ def get_optional_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    _verify_token_version(user, payload)
     return user
 
 
@@ -72,7 +90,7 @@ def get_current_user(
 ) -> User:
     """
     Guarantees user is genuinely authenticated with a verified, unrevoked bearer token.
-    Raises HTTP 401 if token is missing, invalid, expired, or revoked.
+    Raises HTTP 401 if token is missing, invalid, expired, revoked, or version-mismatched.
     Query-string tokens are not accepted for standard API operations.
     """
     token = get_token_from_header(authorization)
@@ -100,7 +118,33 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    _verify_token_version(user, payload)
     return user
+
+
+def require_role(allowed_roles: list[str]):
+    """
+    Factory creating a FastAPI dependency enforcing Role-Based Access Control (RBAC).
+    """
+    normalized_allowed = {r.lower().strip() for r in allowed_roles}
+
+    def role_checker(current_user: User = Depends(get_current_user)) -> User:
+        acct_role = (getattr(current_user, "account_role", "candidate") or "candidate").lower().strip()
+        legacy_role = (getattr(current_user, "role", "") or "").lower().strip()
+        if (
+            acct_role == "admin"
+            or legacy_role == "admin"
+            or acct_role in normalized_allowed
+            or legacy_role in normalized_allowed
+        ):
+            return current_user
+
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied: Insufficient permissions. Required role: {', '.join(allowed_roles)}."
+        )
+
+    return role_checker
 
 
 def verify_user_ownership(
