@@ -158,6 +158,19 @@ export function AuthProvider({ children }) {
     }
   }, [persistAuthenticatedSession]);
 
+  const loginWithGoogleToken = useCallback(async (idToken, expectedRole = null) => {
+    setIsLoading(true);
+    try {
+      const data = await authApi.loginWithGoogle(idToken, expectedRole);
+      return persistAuthenticatedSession(data);
+    } catch (err) {
+      console.error('[AuthContext] Google login error:', err);
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [persistAuthenticatedSession]);
+
   const loginAsDemo = useCallback(async () => {
     setIsLoading(true);
     try {
@@ -291,6 +304,7 @@ export function AuthProvider({ children }) {
         login,
         loginAsDemo,
         loginWithGithubCode,
+        loginWithGoogleToken,
         signup,
         logout,
         addXP,

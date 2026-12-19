@@ -124,6 +124,11 @@ class PromoteUserRequest(BaseModel):
     target_role: str = Field(..., description="Target account role: 'candidate', 'recruiter', or 'admin'")
 
 
+class GoogleSignInRequest(BaseModel):
+    id_token: str = Field(..., min_length=16, max_length=4096)
+    expected_role: Optional[str] = Field(None, max_length=32)
+
+
 class GitHubStartRequest(BaseModel):
     redirect_uri: Optional[str] = Field(None, max_length=512)
     redirect_to: Optional[str] = Field("/dashboard", max_length=256)
@@ -144,6 +149,8 @@ class GitHubCallbackRequest(BaseModel):
 
 class AuthProvidersResponse(BaseModel):
     email: bool = True
+    google: bool = False
+    google_client_id: Optional[str] = None
     github: bool = False
     smtp: bool = False
     demo: bool = True

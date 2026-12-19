@@ -46,6 +46,8 @@ services:
         sync: false
       - key: SMTP_USE_TLS
         value: "true"
+      - key: GOOGLE_CLIENT_ID
+        sync: false
       - key: GITHUB_CLIENT_ID
         sync: false
       - key: GITHUB_CLIENT_SECRET

@@ -703,3 +703,139 @@ def test_github_oauth_links_existing_email_user_and_enforces_role(monkeypatch):
             db.commit()
         finally:
             db.close()
+
+
+def test_google_oauth_oidc_login_and_forgot_password_flow(monkeypatch):
+    rate_limiter.clear()
+    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+
+    prov_disabled = client.get("/api/auth/providers")
+    assert prov_disabled.status_code == 200
+    assert prov_disabled.json()["google"] is False
+    assert prov_disabled.json()["google_client_id"] is None
+
+    unconf_res = client.post(
+        "/api/auth/google",
+        json={"id_token": "x" * 32},
+    )
+    assert unconf_res.status_code == 503
+
+    test_client_id = "test-google-client-12345.apps.googleusercontent.com"
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", test_client_id)
+
+    prov_enabled = client.get("/api/auth/providers")
+    assert prov_enabled.status_code == 200
+    assert prov_enabled.json()["google"] is True
+    assert prov_enabled.json()["google_client_id"] == test_client_id
+
+    uid = uuid.uuid4().hex[:8]
+    google_email = f"google.user.{uid}@gmail.com"
+    google_sub = f"google-sub-{uid}"
+
+    try:
+        # 1. Invalid Google issuer rejected
+        with patch(
+            "backend.app.api.routes.auth.google_id_token.verify_oauth2_token",
+            return_value={
+                "iss": "https://evil-issuer.example.com",
+                "sub": google_sub,
+                "email": google_email,
+                "email_verified": True,
+                "name": "Google Candidate",
+            },
+        ):
+            bad_iss = client.post("/api/auth/google", json={"id_token": "valid.format.id_token_xyz"})
+        assert bad_iss.status_code == 401
+
+        # 2. Unverified Google email rejected
+        with patch(
+            "backend.app.api.routes.auth.google_id_token.verify_oauth2_token",
+            return_value={
+                "iss": "https://accounts.google.com",
+                "sub": google_sub,
+                "email": google_email,
+                "email_verified": False,
+                "name": "Google Candidate",
+            },
+        ):
+            unver = client.post("/api/auth/google", json={"id_token": "valid.format.id_token_xyz"})
+        assert unver.status_code == 401
+        assert "verified" in unver.json()["detail"].lower()
+
+        # 3. Role mismatch on non-candidate tab rejected without creating orphan user
+        with patch(
+            "backend.app.api.routes.auth.google_id_token.verify_oauth2_token",
+            return_value={
+                "iss": "https://accounts.google.com",
+                "sub": google_sub,
+                "email": google_email,
+                "email_verified": True,
+                "name": "Google Candidate",
+            },
+        ):
+            role_err = client.post(
+                "/api/auth/google",
+                json={"id_token": "valid.format.id_token_xyz", "expected_role": "recruiter"},
+            )
+        assert role_err.status_code == 403
+
+        # 4. Valid Google ID token creates candidate account and issues Bearer JWT
+        with patch(
+            "backend.app.api.routes.auth.google_id_token.verify_oauth2_token",
+            return_value={
+                "iss": "accounts.google.com",
+                "sub": google_sub,
+                "email": google_email,
+                "email_verified": True,
+                "name": "Google Candidate",
+            },
+        ):
+            ok_res = client.post(
+                "/api/auth/google",
+                json={"id_token": "valid.format.id_token_xyz", "expected_role": "candidate"},
+            )
+        assert ok_res.status_code == 200
+        ok_data = ok_res.json()
+        assert ok_data["user"]["email"] == google_email
+        assert ok_data["user"]["auth_provider"] == "google"
+        assert client.get(
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {ok_data['access_token']}"},
+        ).status_code == 200
+
+        # Passwordless Google user attempting password login receives Google Sign-In guidance
+        pwd_attempt = client.post(
+            "/api/auth/login",
+            json={"email": google_email, "password": "NotSetYet123!"},
+        )
+        assert pwd_attempt.status_code == 401
+        assert "google sign-in" in pwd_attempt.json()["detail"].lower()
+
+        # 5. Forgot Password for Google-created account dispatches SMTP token & enables Email login
+        captured_tokens: list[tuple[str, str]] = []
+
+        def fake_smtp(recipient_email: str, reset_token: str, **_kwargs):
+            captured_tokens.append((recipient_email, reset_token))
+
+        monkeypatch.setenv("ENVIRONMENT", "development")
+        with patch("backend.app.api.routes.auth.is_email_configured", return_value=True), \
+             patch("backend.app.api.routes.auth.send_password_reset_email", side_effect=fake_smtp):
+            forgot_res = client.post("/api/auth/forgot-password", json={"email": google_email})
+        assert forgot_res.status_code == 200
+        assert len(captured_tokens) == 1
+        assert captured_tokens[0][0] == google_email
+
+        reset_res = client.post(
+            "/api/auth/reset-password",
+            json={"token": captured_tokens[0][1], "new_password": "NewGoogleLinkedPw2026!"},
+        )
+        assert reset_res.status_code == 200
+
+        email_login_res = client.post(
+            "/api/auth/login",
+            json={"email": google_email, "password": "NewGoogleLinkedPw2026!"},
+        )
+        assert email_login_res.status_code == 200
+        assert email_login_res.json()["user"]["email"] == google_email
+    finally:
+        _cleanup_user(google_email)

@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import LoginPage from '../pages/LoginPage';
 import SignupPage from '../pages/SignupPage';
@@ -130,11 +130,14 @@ describe('LoginPage Form Component', () => {
 
     afterEach(() => {
       vi.restoreAllMocks();
+      if (typeof window !== 'undefined' && 'google' in window) {
+        delete window.google;
+      }
       localStorage.clear();
       sessionStorage.clear();
     });
 
-    it('renders both Continue with GitHub and Email login controls on LoginPage and SignupPage', () => {
+    it('renders Continue with Google, Continue with GitHub, and Email controls on LoginPage and SignupPage', () => {
       const { unmount } = render(
         <AuthProvider>
           <MemoryRouter>
@@ -142,6 +145,7 @@ describe('LoginPage Form Component', () => {
           </MemoryRouter>
         </AuthProvider>
       );
+      expect(screen.getByRole('button', { name: /continue with google/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /continue with github/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /sign in to cockpit/i })).toBeInTheDocument();
       expect(screen.getByText(/or sign in with email/i)).toBeInTheDocument();
@@ -154,9 +158,95 @@ describe('LoginPage Form Component', () => {
           </MemoryRouter>
         </AuthProvider>
       );
+      expect(screen.getByRole('button', { name: /continue with google/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /continue with github/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /create candidate account/i })).toBeInTheDocument();
       expect(screen.getByText(/or create with email/i)).toBeInTheDocument();
+    });
+
+    it('shows calm GitHub setup guide instead of error when server reports GitHub OAuth unconfigured', async () => {
+      vi.spyOn(authApi, 'getProviders').mockResolvedValue({
+        email: true,
+        google: true,
+        google_client_id: 'test-client.apps.googleusercontent.com',
+        github: false,
+        smtp: true,
+        demo: true,
+      });
+
+      render(
+        <AuthProvider>
+          <MemoryRouter>
+            <LoginPage />
+          </MemoryRouter>
+        </AuthProvider>
+      );
+
+      expect(await screen.findByText(/setup needed/i)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /continue with github/i }));
+
+      expect(await screen.findByText(/activate github sign-in \(2 steps\)/i)).toBeInTheDocument();
+      expect(screen.queryByText(/auto-fill demo/i)).not.toBeInTheDocument();
+    });
+
+    it('verifies Google Identity Services credential and persists authenticated Google session', async () => {
+      let capturedCallback = null;
+      window.google = {
+        accounts: {
+          id: {
+            initialize: vi.fn((cfg) => {
+              capturedCallback = cfg.callback;
+            }),
+            renderButton: vi.fn(),
+            prompt: vi.fn(),
+          },
+        },
+      };
+
+      vi.spyOn(authApi, 'getProviders').mockResolvedValue({
+        email: true,
+        google: true,
+        google_client_id: 'test-client.apps.googleusercontent.com',
+        github: false,
+        smtp: true,
+        demo: true,
+      });
+
+      const googleSpy = vi.spyOn(authApi, 'loginWithGoogle').mockResolvedValue({
+        access_token: 'mock_google_jwt_token',
+        token_type: 'bearer',
+        is_demo: false,
+        user: {
+          id: 'usr_g_001',
+          email: 'candidate@gmail.com',
+          name: 'Google Candidate',
+          role: 'Machine Learning Engineer',
+          account_role: 'candidate',
+          auth_provider: 'google',
+        },
+      });
+
+      render(
+        <AuthProvider>
+          <MemoryRouter>
+            <LoginPage />
+          </MemoryRouter>
+        </AuthProvider>
+      );
+
+      await waitFor(() => {
+        expect(typeof capturedCallback).toBe('function');
+      });
+
+      await act(async () => {
+        await capturedCallback({ credential: 'header.payload.signature_google_token' });
+      });
+
+      await waitFor(() => {
+        expect(googleSpy).toHaveBeenCalledWith('header.payload.signature_google_token', 'candidate');
+        expect(storageService.getToken()).toBe('mock_google_jwt_token');
+        expect(storageService.getCurrentUser()?.authProvider).toBe('google');
+      });
     });
 
     it('initiates GitHub OAuth on click and surfaces backend errors cleanly', async () => {

@@ -33,13 +33,34 @@ const parseErrorDetail = (data, fallback) => {
 
 export const authApi = {
   /**
-   * Query active authentication providers (Email, GitHub OAuth, SMTP, Demo)
+   * Query active authentication providers (Email, Google, GitHub OAuth, SMTP, Demo)
    */
   async getProviders() {
     const res = await fetch(`${API_BASE_URL}/auth/providers`);
     if (!res.ok) {
-      return { email: true, github: false, smtp: false, demo: true };
+      return { email: true, google: false, google_client_id: null, github: false, smtp: false, demo: true, _fallback: true };
     }
+    return res.json();
+  },
+
+  /**
+   * Authenticate with a verified Google Identity Services ID token
+   */
+  async loginWithGoogle(idToken, expectedRole = null) {
+    const res = await fetch(`${API_BASE_URL}/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id_token: idToken,
+        expected_role: expectedRole || undefined
+      })
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(parseErrorDetail(err, 'Google authentication failed. Please verify your account and try again.'));
+    }
+
     return res.json();
   },
 

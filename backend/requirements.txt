@@ -16,6 +16,8 @@ httpx>=0.27.0
 
 # Authentication & Cryptographic Security
 bcrypt>=4.0.0
+google-auth>=2.29.0
+requests>=2.31.0
 
 # Document & Resume Parsing (PDF & DOCX)
 pymupdf>=1.24.0

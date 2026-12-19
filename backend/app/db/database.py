@@ -238,6 +238,9 @@ def init_db() -> None:
                     conn.exec_driver_sql("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1")
                 if "auth_provider" not in user_cols:
                     conn.exec_driver_sql("ALTER TABLE users ADD COLUMN auth_provider VARCHAR(32) NOT NULL DEFAULT 'email'")
+                if "google_sub" not in user_cols:
+                    conn.exec_driver_sql("ALTER TABLE users ADD COLUMN google_sub VARCHAR(128)")
+                    conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub ON users(google_sub)")
                 if "github_id" not in user_cols:
                     conn.exec_driver_sql("ALTER TABLE users ADD COLUMN github_id VARCHAR(64)")
                     conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_github_id ON users(github_id)")

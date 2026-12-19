@@ -8,7 +8,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -166,7 +166,10 @@ class Settings(BaseModel):
         default_factory=lambda: _parse_str_list(os.getenv("TRUSTED_PROXIES")) or ["127.0.0.1", "::1"]
     )
 
-    # GitHub OAuth 2.0 Configuration
+    # Google & GitHub OAuth 2.0 Configuration
+    GOOGLE_CLIENT_ID: str = Field(
+        default_factory=lambda: os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    )
     GITHUB_CLIENT_ID: str = Field(
         default_factory=lambda: os.getenv("GITHUB_CLIENT_ID", "").strip()
     )
@@ -298,23 +301,52 @@ _TRACKED_ENV_KEYS = (
     "SMTP_PASSWORD",
     "SMTP_USE_TLS",
     "SMTP_SENDER_NAME",
+    "GOOGLE_CLIENT_ID",
     "GITHUB_CLIENT_ID",
     "GITHUB_CLIENT_SECRET",
     "GITHUB_REDIRECT_URI",
 )
 _INITIAL_ENV_SNAPSHOT = {k: os.environ.get(k) for k in _TRACKED_ENV_KEYS}
+_HOT_RELOAD_ENV_KEYS = {
+    "GOOGLE_CLIENT_ID",
+    "GITHUB_CLIENT_ID",
+    "GITHUB_CLIENT_SECRET",
+    "GITHUB_REDIRECT_URI",
+}
+
+
+def _read_dotenv_fallback(key: str) -> Optional[str]:
+    """Reads fresh OAuth values from .env at runtime if updated while server is running."""
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return None
+    try:
+        from dotenv import dotenv_values
+        for env_path in (BASE_DIR / ".env", BASE_DIR.parent / ".env"):
+            if env_path.exists():
+                values = dotenv_values(env_path)
+                val = values.get(key)
+                if val is not None and str(val).strip():
+                    return str(val).strip()
+    except Exception:
+        pass
+    return None
 
 
 def get_runtime_setting(attr: str, *env_keys: str) -> Any:
     """
-    Resolves a configuration setting supporting both test-time `os.environ` patches
-    and direct `monkeypatch.setattr(settings, ...)` overrides.
+    Resolves a configuration setting supporting both test-time `os.environ` patches,
+    direct `monkeypatch.setattr(settings, ...)` overrides, and runtime `.env` updates.
     """
     for key in env_keys:
         current_val = os.environ.get(key)
         if current_val != _INITIAL_ENV_SNAPSHOT.get(key):
             return current_val
-    return getattr(settings, attr)
+    val = getattr(settings, attr)
+    if (not val or not str(val).strip()) and env_keys and env_keys[0] in _HOT_RELOAD_ENV_KEYS:
+        hot_val = _read_dotenv_fallback(env_keys[0])
+        if hot_val is not None:
+            return hot_val
+    return val
 
 
 def is_runtime_production() -> bool:

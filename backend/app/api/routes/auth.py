@@ -20,6 +20,8 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token as google_id_token
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -47,6 +49,7 @@ from ...schemas.auth import (
     GitHubCallbackRequest,
     GitHubStartRequest,
     GitHubStartResponse,
+    GoogleSignInRequest,
     LoginRequest,
     PromoteUserRequest,
     RegisterRequest,
@@ -229,9 +232,14 @@ def login(
         )
 
     if not user.hashed_password:
+        provider = (getattr(user, "auth_provider", None) or "oauth").strip().lower()
+        provider_label = "Google" if provider == "google" else "GitHub" if provider == "github" else "OAuth"
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="This account uses GitHub Sign-In. Please continue with GitHub or use Forgot Password to set a password.",
+            detail=(
+                f"This account uses {provider_label} Sign-In. "
+                f"Please continue with {provider_label} or use Forgot Password to set a password."
+            ),
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -761,16 +769,154 @@ def _resolve_safe_github_redirect_uri(requested_uri: Optional[str], configured_u
     return candidate
 
 
+def _resolve_google_client_id() -> str:
+    return str(get_runtime_setting("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_ID") or "").strip()
+
+
 @router.get("/providers", response_model=AuthProvidersResponse)
 def list_auth_providers():
     """Reports active authentication providers configured on the backend."""
+    google_client_id = _resolve_google_client_id()
     client_id, client_secret, _ = _resolve_github_oauth_config()
     enable_demo = _parse_bool(get_runtime_setting("ENABLE_DEMO_LOGIN", "ENABLE_DEMO_LOGIN"), True)
     return AuthProvidersResponse(
         email=True,
+        google=bool(google_client_id),
+        google_client_id=google_client_id or None,
         github=bool(client_id and client_secret),
         smtp=is_email_configured(),
         demo=enable_demo,
+    )
+
+
+@router.post(
+    "/google",
+    response_model=TokenResponse,
+    dependencies=[Depends(enforce_rate_limit(max_requests=10, window_seconds=60, prefix="auth_google"))],
+)
+def google_auth(
+    payload: GoogleSignInRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Server-side Google OAuth 2.0 / OIDC ID Token verification (ProtocolShield-aligned).
+    Validates signature, audience, issuer, and verified email before creating or
+    linking a candidate account.
+    """
+    google_client_id = _resolve_google_client_id()
+    if not google_client_id:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Google Sign-In is not configured on this server yet. "
+                "Set GOOGLE_CLIENT_ID in backend/.env to enable Google authentication."
+            ),
+        )
+
+    try:
+        id_info = google_id_token.verify_oauth2_token(
+            payload.id_token,
+            google_requests.Request(),
+            google_client_id,
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        logger.warning("Google ID token verification failed")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google Sign-In verification failed. Please try again.",
+        )
+
+    issuer = id_info.get("iss")
+    if issuer not in {"accounts.google.com", "https://accounts.google.com"}:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Google token issuer.",
+        )
+
+    if id_info.get("email_verified") is not True:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google account email is not verified. Please verify your Google account email before signing in.",
+        )
+
+    clean_email = str(id_info.get("email") or "").strip().lower()
+    google_sub = str(id_info.get("sub") or "").strip()
+    google_name = str(id_info.get("name") or clean_email.split("@")[0] or "Google Candidate").strip()[:128]
+    if not clean_email or not google_sub:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google token does not contain a verified email or subject identifier.",
+        )
+
+    user = db.query(User).filter(User.google_sub == google_sub).first()
+    if not user:
+        user = db.query(User).filter(User.email == clean_email).first()
+
+    expected = str(payload.expected_role or "").strip().lower()
+    if user:
+        actual = _effective_account_role(user)
+        if expected in VALID_ACCOUNT_ROLES and actual != expected:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Role mismatch: this account is registered as '{actual}', not '{expected}'.",
+            )
+        if not user.google_sub:
+            user.google_sub = google_sub
+            db.commit()
+            db.refresh(user)
+    else:
+        if expected in VALID_ACCOUNT_ROLES and expected != ROLE_CANDIDATE:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Role mismatch: new Google accounts register as '{ROLE_CANDIDATE}', not '{expected}'.",
+            )
+        user_id = f"usr_{uuid.uuid4().hex[:12]}"
+        target_role = "Machine Learning Engineer"
+        user = User(
+            id=user_id,
+            email=clean_email,
+            name=google_name,
+            hashed_password=None,
+            role=target_role,
+            account_role=ROLE_CANDIDATE,
+            auth_provider="google",
+            google_sub=google_sub,
+            target_role=target_role,
+            token_version=1,
+            xp=0,
+            level=1,
+            streak=0,
+            longest_streak=0,
+        )
+        db.add(user)
+        db.add(Profile(
+            user_id=user_id,
+            bio=f"Aspiring {target_role} actively preparing for technical and behavioral interview loops.",
+            target_company="Top Tech & AI Enterprises",
+            experience_level="Entry to Mid Level",
+            resume_headline=target_role,
+            feedback_language="en",
+        ))
+        db.add(ReminderPreference(
+            user_id=user_id,
+            enabled=False,
+            email=clean_email,
+            preferred_time="19:00",
+            timezone="Asia/Kolkata",
+            target_role=target_role,
+        ))
+        db.commit()
+        db.refresh(user)
+        logger.info("New candidate account created via Google OIDC: user_id=%s", user_id)
+
+    token = _issue_session_token(user, is_demo=False)
+    return TokenResponse(
+        access_token=token,
+        token_type="bearer",
+        user=UserResponse.model_validate(user),
+        is_demo=False,
     )
 
 

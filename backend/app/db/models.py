@@ -37,6 +37,7 @@ class User(Base):
     role = Column(String(64), default="AIML Engineer")
     account_role = Column(String(32), default="candidate", nullable=False)
     auth_provider = Column(String(32), default="email", nullable=False)
+    google_sub = Column(String(128), unique=True, nullable=True, index=True)
     github_id = Column(String(64), unique=True, nullable=True, index=True)
     github_username = Column(String(128), nullable=True)
     target_role = Column(String(64), default="Machine Learning Engineer")
