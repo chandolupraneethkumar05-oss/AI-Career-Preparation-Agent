@@ -432,7 +432,8 @@ describe('Resume Builder - Multi-Page Rendering & PDF Print Styles', () => {
   it('exports HTML scenarios for headless Chromium verification', async () => {
     const fs = await import('fs');
     const path = await import('path');
-    const scratchDir = 'C:/Users/prane/.gemini/antigravity/brain/d5093049-7164-4aea-b833-ec52742218a3/scratch';
+    const os = await import('os');
+    const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-export-'));
 
     const cssPath = path.resolve('dist/assets/index-COxcYJTo.css');
     const cssContent = fs.existsSync(cssPath) ? fs.readFileSync(cssPath, 'utf8') : '';
@@ -525,7 +526,8 @@ describe('Resume Builder - Multi-Page Rendering & PDF Print Styles', () => {
       { file: 'scenario3_long_exec.html', content: multiPageResume, templateId: 'executive_minimal' },
     ];
 
-    for (const sc of scenarios) {
+    try {
+      for (const sc of scenarios) {
       const { container } = render(
         <ResumePreview content={sc.content} templateId={sc.templateId} accentColor="#245A45" />
       );
@@ -582,7 +584,12 @@ describe('Resume Builder - Multi-Page Rendering & PDF Print Styles', () => {
 </body>
 </html>`;
 
-      fs.writeFileSync(path.join(scratchDir, sc.file), fullHtml, 'utf8');
+        const outPath = path.join(scratchDir, sc.file);
+        fs.writeFileSync(outPath, fullHtml, 'utf8');
+        expect(fs.existsSync(outPath)).toBe(true);
+      }
+    } finally {
+      fs.rmSync(scratchDir, { recursive: true, force: true });
     }
   });
 
