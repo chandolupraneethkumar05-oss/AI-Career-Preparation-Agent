@@ -16,13 +16,23 @@ logger = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 try:
-    from dotenv import load_dotenv
+    from dotenv import dotenv_values, load_dotenv
+
+    def _load_dotenv_fill_empty(env_path: Path) -> None:
+        """Loads .env values for keys that are missing OR empty ('') in os.environ."""
+        if not env_path.exists():
+            return
+        load_dotenv(env_path)
+        for k, v in dotenv_values(env_path).items():
+            if v is not None and str(v).strip() and not (os.environ.get(k) or "").strip():
+                os.environ[k] = str(v).strip()
+
     # Automatically load environment variables from backend/.env, root .env, and Render secret files
-    load_dotenv(BASE_DIR / ".env")
-    load_dotenv(BASE_DIR.parent / ".env")
-    load_dotenv(Path.cwd() / ".env")
-    load_dotenv(Path("/etc/secrets/.env"))
-    load_dotenv(Path("/etc/secrets/backend.env"))
+    _load_dotenv_fill_empty(BASE_DIR / ".env")
+    _load_dotenv_fill_empty(BASE_DIR.parent / ".env")
+    _load_dotenv_fill_empty(Path.cwd() / ".env")
+    _load_dotenv_fill_empty(Path("/etc/secrets/.env"))
+    _load_dotenv_fill_empty(Path("/etc/secrets/backend.env"))
 except ImportError:
     pass
 
@@ -335,7 +345,12 @@ def _read_dotenv_fallback(key: str) -> Optional[str]:
         return None
     try:
         from dotenv import dotenv_values
-        for env_path in (BASE_DIR / ".env", BASE_DIR.parent / ".env"):
+        for env_path in (
+            BASE_DIR / ".env",
+            BASE_DIR.parent / ".env",
+            Path("/etc/secrets/.env"),
+            Path("/etc/secrets/backend.env"),
+        ):
             if env_path.exists():
                 values = dotenv_values(env_path)
                 val = values.get(key)
