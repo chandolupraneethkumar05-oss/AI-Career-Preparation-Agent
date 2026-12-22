@@ -44,6 +44,11 @@ class AskAIResponse(BaseModel):
     career_context_applied: Optional[str] = None
     grounded: bool = True
     model_provider: str = "local-grounded-engine"
+    generation_source: str = "local_grounded_llm"
+    used_external_api: bool = False
+    is_local_fallback: bool = True
+    provider_label: str = "Local Grounded LLM / Knowledge Base"
+    generation_notice: Optional[str] = None
     latency_ms: Optional[float] = None
 
 

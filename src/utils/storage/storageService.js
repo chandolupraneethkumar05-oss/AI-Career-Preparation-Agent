@@ -277,7 +277,7 @@ export const storageService = {
       latestInterview,
       averageScore,
       atsResult,
-      hasAts: Boolean(atsResult && atsResult.overallScore !== undefined),
+      hasAts: Boolean(atsResult && (atsResult.ats_score !== undefined || atsResult.overallScore !== undefined)),
       activities,
       challenges,
       challengeCount: challenges.length,
@@ -301,12 +301,19 @@ export const storageService = {
         headers: authHeaders
       });
       if (pRes.ok) {
-        const profile = await pRes.json();
-        if (profile && profile.id) {
+        const profilePayload = await pRes.json();
+        const userObj = profilePayload?.user || (profilePayload?.id ? profilePayload : null);
+        if (userObj && userObj.id) {
+          const normalized = {
+            ...userObj,
+            targetRole: userObj.target_role || userObj.role,
+            authProvider: userObj.auth_provider,
+            githubUsername: userObj.github_username
+          };
           const current = this.getCurrentUser() || {};
-          this.saveCurrentUser({ ...current, ...profile });
-          this.saveProfile(profile, userId);
-          results.user = profile;
+          this.saveCurrentUser({ ...current, ...normalized });
+          this.saveProfile({ ...normalized, ...(profilePayload?.profile || {}) }, userId);
+          results.user = normalized;
         }
       }
     } catch (e) {

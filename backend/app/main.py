@@ -25,6 +25,7 @@ from .core.logging_config import setup_structured_logging, correlation_id_ctx, a
 from .db.database import init_db
 from .api.router import api_router
 from .services.scheduler import proactive_scheduler
+from .services.github_agent_service import github_analysis_worker
 from .models.schemas import HealthResponse
 
 # Initialize production-grade structured JSON logging
@@ -48,10 +49,15 @@ async def lifespan(app: FastAPI):
     logger.info("Starting proactive daily practice reminder scheduler...")
     proactive_scheduler.start()
 
+    # Start bounded GitHub repository review worker
+    logger.info("Starting GitHub project analysis worker...")
+    github_analysis_worker.start()
+
     yield
 
-    # Shutdown: Stop scheduler
+    # Shutdown: Stop background workers
     logger.info("Shutting down AI Career Preparation Agent Backend...")
+    github_analysis_worker.stop()
     proactive_scheduler.stop()
 
 

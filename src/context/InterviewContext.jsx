@@ -120,7 +120,8 @@ export function InterviewProvider({ children }) {
       communicationAnalysis: null,
       recordedBlob: null,
       hintsUsed: 0,
-      hintsPerQuestion: {}
+      hintsPerQuestion: {},
+      githubRepoId: null
     });
 
     // Asynchronously initialize dynamic session via FastAPI Generative AI Interview Engine
@@ -136,7 +137,8 @@ export function InterviewProvider({ children }) {
         interviewMode: mode,
         jobDescription: config.jobDescription || setup.jobDescription || '',
         technologies: config.technologies || setup.technologies || [],
-        strictTechFocus: config.strictTechFocus || setup.strictTechFocus || false
+        strictTechFocus: config.strictTechFocus || setup.strictTechFocus || false,
+        githubRepoId: config.githubRepoId || setup.githubRepoId || null
       });
 
 

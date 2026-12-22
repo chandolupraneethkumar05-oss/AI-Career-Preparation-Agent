@@ -179,6 +179,15 @@ class Settings(BaseModel):
     GITHUB_REDIRECT_URI: str = Field(
         default_factory=lambda: os.getenv("GITHUB_REDIRECT_URI", "").strip()
     )
+    GITHUB_SYNC_MAX_REPOS: int = Field(
+        default_factory=lambda: _parse_int(os.getenv("GITHUB_SYNC_MAX_REPOS"), 500)
+    )
+    GITHUB_AUTO_ANALYZE_LIMIT: int = Field(
+        default_factory=lambda: _parse_int(os.getenv("GITHUB_AUTO_ANALYZE_LIMIT"), 5)
+    )
+    TOKEN_ENCRYPTION_KEY: str = Field(
+        default_factory=lambda: os.getenv("TOKEN_ENCRYPTION_KEY", "").strip()
+    )
 
     # SMTP Email Delivery Configuration (ProtocolShield-aligned, replaces Resend)
     EMAIL_PROVIDER: str = Field(
@@ -218,6 +227,9 @@ class Settings(BaseModel):
 
     # Dedicated Resume ATS Score AI API Key
     RESUME_ATS_API_KEY: str = os.getenv("RESUME_ATS_API_KEY", os.getenv("ATS_SCORE_API_KEY", "")).strip()
+
+    # Dedicated GitHub Repository Analysis & Interview Question Agent API Key
+    GITHUB_AGENT_API_KEY: str = os.getenv("GITHUB_AGENT_API_KEY", "").strip()
 
     def is_production(self) -> bool:
         return (self.ENVIRONMENT or "development").lower().strip() in {"production", "prod", "staging"}
@@ -305,6 +317,8 @@ _TRACKED_ENV_KEYS = (
     "GITHUB_CLIENT_ID",
     "GITHUB_CLIENT_SECRET",
     "GITHUB_REDIRECT_URI",
+    "TOKEN_ENCRYPTION_KEY",
+    "GITHUB_AGENT_API_KEY",
 )
 _INITIAL_ENV_SNAPSHOT = {k: os.environ.get(k) for k in _TRACKED_ENV_KEYS}
 _HOT_RELOAD_ENV_KEYS = {

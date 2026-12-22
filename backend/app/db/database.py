@@ -109,6 +109,8 @@ def init_db() -> None:
                     conn.exec_driver_sql("ALTER TABLE interviews ADD COLUMN technologies_json TEXT DEFAULT '[]'")
                 if "strict_tech_focus" not in int_cols:
                     conn.exec_driver_sql("ALTER TABLE interviews ADD COLUMN strict_tech_focus BOOLEAN DEFAULT 0")
+                if "github_repo_id" not in int_cols:
+                    conn.exec_driver_sql("ALTER TABLE interviews ADD COLUMN github_repo_id VARCHAR(64)")
                 conn.commit()
 
             cursor = conn.exec_driver_sql("PRAGMA table_info(interview_answers)")
@@ -136,6 +138,33 @@ def init_db() -> None:
             if prof_cols:
                 if "feedback_language" not in prof_cols:
                     conn.exec_driver_sql("ALTER TABLE profiles ADD COLUMN feedback_language VARCHAR(16) DEFAULT 'en'")
+                conn.commit()
+
+            cursor = conn.exec_driver_sql("PRAGMA table_info(resume_analyses)")
+            ra_cols = [row[1] for row in cursor.fetchall()]
+            if ra_cols:
+                if "impact_metrics_count" not in ra_cols:
+                    conn.exec_driver_sql("ALTER TABLE resume_analyses ADD COLUMN impact_metrics_count INTEGER")
+                if "used_custom_jd" not in ra_cols:
+                    conn.exec_driver_sql("ALTER TABLE resume_analyses ADD COLUMN used_custom_jd BOOLEAN DEFAULT 0")
+                if "is_role_aligned" not in ra_cols:
+                    conn.exec_driver_sql("ALTER TABLE resume_analyses ADD COLUMN is_role_aligned BOOLEAN DEFAULT 1")
+                if "score_basis" not in ra_cols:
+                    conn.exec_driver_sql("ALTER TABLE resume_analyses ADD COLUMN score_basis TEXT")
+                if "recalculated_from_role" not in ra_cols:
+                    conn.exec_driver_sql("ALTER TABLE resume_analyses ADD COLUMN recalculated_from_role VARCHAR(64)")
+                if "generation_source" not in ra_cols:
+                    conn.exec_driver_sql("ALTER TABLE resume_analyses ADD COLUMN generation_source VARCHAR(64) DEFAULT 'local_knowledge_base'")
+                if "used_external_api" not in ra_cols:
+                    conn.exec_driver_sql("ALTER TABLE resume_analyses ADD COLUMN used_external_api BOOLEAN DEFAULT 0")
+                if "is_local_fallback" not in ra_cols:
+                    conn.exec_driver_sql("ALTER TABLE resume_analyses ADD COLUMN is_local_fallback BOOLEAN DEFAULT 1")
+                if "provider_name" not in ra_cols:
+                    conn.exec_driver_sql("ALTER TABLE resume_analyses ADD COLUMN provider_name VARCHAR(128) DEFAULT 'local-deterministic-rubric'")
+                if "provider_label" not in ra_cols:
+                    conn.exec_driver_sql("ALTER TABLE resume_analyses ADD COLUMN provider_label VARCHAR(128) DEFAULT 'Local Deterministic Rubric & Knowledge Base'")
+                if "generation_notice" not in ra_cols:
+                    conn.exec_driver_sql("ALTER TABLE resume_analyses ADD COLUMN generation_notice TEXT")
                 conn.commit()
 
             cursor = conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE type='table' AND name='skill_evidences'")

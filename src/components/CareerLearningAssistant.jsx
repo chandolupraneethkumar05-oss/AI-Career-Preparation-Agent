@@ -15,6 +15,7 @@ import GlassCard from './GlassCard';
 import GradientButton from './GradientButton';
 import { aiApi } from '../services/aiApi';
 import { useAuth } from '../context/AuthContext';
+import GenerationSourceBadge from './GenerationSourceBadge';
 
 const SUGGESTED_QUESTIONS = [
   'What is overfitting in machine learning?',
@@ -162,23 +163,34 @@ export default function CareerLearningAssistant({ initialTopic: _initialTopic = 
         <div className="relative z-10 space-y-4 animate-in fade-in duration-300">
           <div className="p-5 md:p-6 rounded-2xl bg-slate-900/90 border border-purple-500/30 shadow-xl space-y-4">
             {/* Context & Grounding Badges */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800/80">
-              <div className="flex items-center gap-2">
-                <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-400 bg-emerald-950/40 px-2.5 py-0.5 rounded-full border border-emerald-800/40">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  {response.grounded ? 'Grounded in Curriculum' : 'General Guidance'}
-                </span>
-                {response.career_context_applied && (
-                  <span className="text-[11px] font-medium text-purple-300 bg-purple-950/40 px-2.5 py-0.5 rounded-full border border-purple-800/40">
-                    {response.career_context_applied}
+            <div className="space-y-2.5 pb-3 border-b border-slate-800/80">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-400 bg-emerald-950/40 px-2.5 py-0.5 rounded-full border border-emerald-800/40">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    {response.grounded ? 'Grounded in Curriculum' : 'General Guidance'}
+                  </span>
+                  {response.career_context_applied && (
+                    <span className="text-[11px] font-medium text-purple-300 bg-purple-950/40 px-2.5 py-0.5 rounded-full border border-purple-800/40">
+                      {response.career_context_applied}
+                    </span>
+                  )}
+                </div>
+                {response.latency_ms && (
+                  <span className="text-[10px] text-slate-500 font-mono">
+                    {response.latency_ms}ms • {response.model_provider}
                   </span>
                 )}
               </div>
-              {response.latency_ms && (
-                <span className="text-[10px] text-slate-500 font-mono">
-                  {response.latency_ms}ms • {response.model_provider}
-                </span>
-              )}
+              <GenerationSourceBadge
+                variant="banner"
+                usedExternalApi={response.used_external_api}
+                isLocalFallback={response.is_local_fallback}
+                generationSource={response.generation_source}
+                providerName={response.model_provider}
+                providerLabel={response.provider_label}
+                generationNotice={response.generation_notice}
+              />
             </div>
 
             {/* Main Narrative Answer */}

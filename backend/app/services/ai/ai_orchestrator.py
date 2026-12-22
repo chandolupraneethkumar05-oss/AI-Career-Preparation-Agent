@@ -23,6 +23,7 @@ from .career.career_context_builder import build_user_career_context
 from .rag.retrieval_service import default_retrieval_service
 from .rag.knowledge_base import KNOWLEDGE_CHUNKS
 from .llm.llm_service import default_llm_service, get_llm_service, get_general_llm_service
+from .provenance import classify_provider
 
 
 class AIOrchestrator:
@@ -118,6 +119,9 @@ class AIOrchestrator:
                 reason=raw_rec.get("reason", "Reinforce your preparation.")
             )
 
+        provider_name = raw_output.get("model_provider", "local-grounded-engine")
+        prov = classify_provider(provider_name)
+
         return AskAIResponse(
             answer=raw_output.get("answer", ""),
             key_points=raw_output.get("key_points", []),
@@ -126,7 +130,12 @@ class AIOrchestrator:
             language=lang,
             career_context_applied=raw_output.get("career_context_applied"),
             grounded=raw_output.get("grounded", True),
-            model_provider=raw_output.get("model_provider", "local-grounded-engine"),
+            model_provider=provider_name,
+            generation_source=prov["generation_source"],
+            used_external_api=prov["used_external_api"],
+            is_local_fallback=prov["is_local_fallback"],
+            provider_label=prov["provider_label"],
+            generation_notice=prov["generation_notice"],
             latency_ms=raw_output.get("latency_ms")
         )
 

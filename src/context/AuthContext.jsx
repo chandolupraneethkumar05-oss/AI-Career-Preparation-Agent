@@ -3,6 +3,8 @@ import { MOCK_USER } from '../data/mockData';
 import { storageService, STORAGE_KEYS } from '../utils/storage/storageService';
 import { API_BASE_URL, ensureAuthToken } from '../services/apiConfig';
 import { authApi } from '../services/authApi';
+import { profileApi } from '../services/profileApi';
+import { resumeApi } from '../services/resumeApi';
 
 const AuthContext = createContext(null);
 
@@ -295,6 +297,55 @@ export function AuthProvider({ children }) {
     });
   }, []);
 
+  /**
+   * Single source of truth for changing target role:
+   * persists to backend, automatically recalculates saved ATS score,
+   * updates local cache & AuthContext, and broadcasts event to mounted pages.
+   */
+  const updateTargetRole = useCallback(async (newRole, extraUpdates = {}) => {
+    const cleanRole = (newRole || '').trim();
+    if (!cleanRole) return null;
+
+    const currentUserId = user?.id;
+    let atsResult = null;
+
+    updateUser({
+      ...extraUpdates,
+      targetRole: cleanRole,
+      role: cleanRole
+    });
+
+    if (currentUserId) {
+      await profileApi.updateProfile(
+        {
+          target_role: cleanRole,
+          role: cleanRole,
+          ...(extraUpdates.name ? { name: extraUpdates.name } : {})
+        },
+        currentUserId
+      );
+
+      try {
+        atsResult = await resumeApi.recalculateForRole(cleanRole);
+        if (atsResult) {
+          storageService.setATSResult(atsResult, currentUserId);
+        }
+      } catch (err) {
+        if (import.meta.env.DEV) console.debug('[AuthContext] ATS auto-recalculation skipped:', err?.message);
+      }
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('career:target-role-updated', {
+          detail: { targetRole: cleanRole, atsResult }
+        })
+      );
+    }
+
+    return atsResult;
+  }, [user?.id, updateUser]);
+
   return (
     <AuthContext.Provider
       value={{
@@ -308,7 +359,8 @@ export function AuthProvider({ children }) {
         signup,
         logout,
         addXP,
-        updateUser
+        updateUser,
+        updateTargetRole
       }}
     >
       {children}

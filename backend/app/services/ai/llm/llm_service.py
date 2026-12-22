@@ -95,6 +95,24 @@ class BaseLLMService(ABC):
     ) -> Dict[str, Any]:
         pass
 
+    def _provider_id(self) -> str:
+        model = getattr(self, "model", None)
+        cls_name = self.__class__.__name__
+        if "LocalGrounded" in cls_name:
+            return "local-grounded-engine"
+        if "OpenAI" in cls_name:
+            return f"openai ({model})" if model else "openai"
+        if "Gemini" in cls_name:
+            return f"gemini ({model})" if model else "gemini"
+        if "Groq" in cls_name:
+            return f"groq ({model})" if model else "groq"
+        if "Nvidia" in cls_name:
+            return f"nvidia ({model})" if model else "nvidia"
+        return cls_name
+
+    def generate_with_meta(self, prompt: str, system_instruction: str, temperature: float = 0.3) -> tuple:
+        return self.generate(prompt, system_instruction, temperature), self._provider_id()
+
     def analyze_resume(
         self,
         resume_text: str,
@@ -2322,6 +2340,25 @@ class CascadingLLMService(BaseLLMService):
     def __init__(self, primary: BaseLLMService, fallbacks: Optional[List[BaseLLMService]] = None):
         self.primary = primary
         self.fallbacks = [fb for fb in (fallbacks or []) if fb is not None]
+        self.last_provider_used: Optional[str] = None
+
+    @staticmethod
+    def _service_label(service: BaseLLMService) -> str:
+        if hasattr(service, "_provider_id"):
+            return service._provider_id()
+        cls_name = service.__class__.__name__
+        model = getattr(service, "model", None)
+        if "LocalGrounded" in cls_name:
+            return "local-grounded-engine"
+        if "OpenAI" in cls_name:
+            return f"openai ({model})" if model else "openai"
+        if "Gemini" in cls_name:
+            return f"gemini ({model})" if model else "gemini"
+        if "Groq" in cls_name:
+            return f"groq ({model})" if model else "groq"
+        if "Nvidia" in cls_name:
+            return f"nvidia ({model})" if model else "nvidia"
+        return cls_name
 
     def _all_services(self) -> List[BaseLLMService]:
         chain = [self.primary]
@@ -2330,16 +2367,28 @@ class CascadingLLMService(BaseLLMService):
                 chain.append(fb)
         return chain
 
-    def generate(self, prompt: str, system_instruction: str, temperature: float = 0.3) -> str:
+    def generate_with_meta(self, prompt: str, system_instruction: str, temperature: float = 0.3) -> tuple:
         for s in self._all_services():
             try:
-                res = s.generate(prompt, system_instruction, temperature)
+                if isinstance(s, CascadingLLMService):
+                    res, label = s.generate_with_meta(prompt, system_instruction, temperature)
+                else:
+                    res = s.generate(prompt, system_instruction, temperature)
+                    label = self._service_label(s)
                 if res and len(res.strip()) > 15 and not res.startswith("Local Grounded Engine"):
-                    return res
+                    self.last_provider_used = label
+                    return res, label
             except Exception as e:
                 import logging
                 logging.getLogger(__name__).warning(f"CascadingLLM: {type(s).__name__} generate failed: {e}")
-        return self._all_services()[-1].generate(prompt, system_instruction, temperature)
+        last = self._all_services()[-1]
+        label = self._service_label(last)
+        self.last_provider_used = label
+        return last.generate(prompt, system_instruction, temperature), label
+
+    def generate(self, prompt: str, system_instruction: str, temperature: float = 0.3) -> str:
+        text, _ = self.generate_with_meta(prompt, system_instruction, temperature)
+        return text
 
     def generate_grounded_response(self, prompt: str, context: Optional[str] = None, system_instruction: Optional[str] = None) -> Dict[str, Any]:
         for s in self._all_services():
@@ -2403,11 +2452,19 @@ class CascadingLLMService(BaseLLMService):
             try:
                 if hasattr(s, "analyze_resume"):
                     res = s.analyze_resume(*args, **kwargs)
-                    if res and isinstance(res, dict) and (res.get("ats_score") is not None or res.get("score") is not None):
+                    if res and isinstance(res, dict) and (
+                        res.get("ats_score") is not None
+                        or res.get("score") is not None
+                        or (isinstance(res.get("summary"), str) and len(res["summary"].strip()) > 20)
+                        or res.get("extracted_skills")
+                    ):
+                        label = getattr(s, "last_provider_used", None) if isinstance(s, CascadingLLMService) else self._service_label(s)
+                        self.last_provider_used = label or self._service_label(s)
                         return res
             except Exception as e:
                 import logging
                 logging.getLogger(__name__).warning(f"CascadingLLM: {type(s).__name__} analyze_resume failed: {e}")
+        self.last_provider_used = "local-grounded-engine"
         last = self._all_services()[-1]
         if hasattr(last, "analyze_resume"):
             return last.analyze_resume(*args, **kwargs)
@@ -2687,6 +2744,53 @@ def get_resume_llm_service() -> BaseLLMService:
     elif len(cloud_analyzers) > 1:
         return CascadingLLMService(cloud_analyzers[0], cloud_analyzers[1:] + [LocalGroundedLLMService()])
     return LocalGroundedLLMService()
+
+def get_github_agent_llm_service() -> BaseLLMService:
+    """
+    Dedicated GitHub Project Review & Implementation Interview Question Agent Service:
+    Configured via GITHUB_AGENT_API_KEY.
+    Cascades: Dedicated Key -> OpenAI -> Gemini -> NVIDIA NIM -> Groq -> Local Grounded.
+    """
+    agents: List[BaseLLMService] = []
+
+    dedicated_key = os.getenv("GITHUB_AGENT_API_KEY")
+    if dedicated_key and dedicated_key.strip():
+        agents.append(create_service_for_key(dedicated_key))
+
+    if os.getenv("OPENAI_API_KEY"):
+        try:
+            agents.append(OpenAICompatibleLLMService())
+        except Exception:
+            pass
+
+    if os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
+        try:
+            from .gemini_service import GeminiLLMService
+            agents.append(GeminiLLMService())
+        except Exception:
+            pass
+
+    if os.getenv("NVIDIA_API_KEY"):
+        try:
+            from .nvidia_service import NvidiaLLMService
+            agents.append(NvidiaLLMService())
+        except Exception:
+            pass
+
+    if os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_FALLBACK"):
+        try:
+            from .groq_service import GroqLLMService
+            agents.append(GroqLLMService())
+        except Exception:
+            pass
+
+    cloud_agents = [s for s in agents if not isinstance(s, LocalGroundedLLMService)]
+    if len(cloud_agents) == 1:
+        return cloud_agents[0]
+    elif len(cloud_agents) > 1:
+        return CascadingLLMService(cloud_agents[0], cloud_agents[1:] + [LocalGroundedLLMService()])
+    return LocalGroundedLLMService()
+
 
 def get_general_llm_service() -> BaseLLMService:
     """

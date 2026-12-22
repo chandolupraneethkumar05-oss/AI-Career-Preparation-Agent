@@ -54,6 +54,34 @@ export const resumeApi = {
   },
 
   /**
+   * Automatically recalculate saved ATS analysis for a new target role (no re-upload, no XP)
+   */
+  async recalculateForRole(targetRole, analysisId = null) {
+    const res = await authenticatedFetch(`${BACKEND_BASE_URL}/api/resume/recalculate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        ...storageService.getAuthHeaders()
+      },
+      body: JSON.stringify({
+        target_role: targetRole,
+        ...(analysisId ? { analysis_id: analysisId } : {})
+      })
+    });
+
+    if (!res.ok) {
+      if (res.status === 404) return null;
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || `Server returned status ${res.status}`);
+    }
+
+    const data = await res.json();
+    storageService.setATSResult(data);
+    return data;
+  },
+
+  /**
    * Fetch the candidate's latest saved resume analysis
    */
   async getLatestAnalysis(userId = 'user-001') {

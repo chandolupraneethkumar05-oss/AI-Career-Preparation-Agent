@@ -209,6 +209,7 @@ class Interview(Base):
     job_description = Column(Text, default="", nullable=True)
     technologies_json = Column(Text, default="[]", nullable=True)  # Target technologies, e.g. ["Java", "Spring Boot"]
     strict_tech_focus = Column(Boolean, default=False, nullable=True)  # Restrict 100% to selected technologies
+    github_repo_id = Column(String(64), nullable=True)  # Optional linked GitHub repo for project deep-dive interviews
     created_at = Column(DateTime, default=utc_now, nullable=False, index=True)
 
     user = relationship("User", back_populates="interviews")
@@ -732,6 +733,17 @@ class ResumeAnalysis(Base):
     weaknesses_json = Column(Text, default="[]")
     sections_detected_json = Column(Text, default="[]")
     analysis_summary = Column(Text, default="")
+    impact_metrics_count = Column(Integer, nullable=True)
+    used_custom_jd = Column(Boolean, default=False, nullable=True)
+    is_role_aligned = Column(Boolean, default=True, nullable=True)
+    score_basis = Column(Text, nullable=True)
+    recalculated_from_role = Column(String(64), nullable=True)
+    generation_source = Column(String(64), default="local_knowledge_base", nullable=True)
+    used_external_api = Column(Boolean, default=False, nullable=True)
+    is_local_fallback = Column(Boolean, default=True, nullable=True)
+    provider_name = Column(String(128), default="local-deterministic-rubric", nullable=True)
+    provider_label = Column(String(128), default="Local Deterministic Rubric & Knowledge Base", nullable=True)
+    generation_notice = Column(Text, nullable=True)
     created_at = Column(DateTime, default=utc_now, nullable=False, index=True)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
 
@@ -1047,6 +1059,178 @@ class ResumeDraft(Base):
     @content.setter
     def content(self, value: Dict[str, Any]):
         self.content_json = json.dumps(value) if value is not None else "{}"
+
+
+class GitHubConnection(Base):
+    """
+    Encrypted GitHub OAuth connection for repository ingestion.
+    Tokens are encrypted with Fernet at rest and never returned to clients.
+    """
+    __tablename__ = "github_connections"
+
+    id = Column(String(64), primary_key=True, index=True)
+    user_id = Column(String(64), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False, index=True)
+    github_user_id = Column(String(64), nullable=False, index=True)
+    github_username = Column(String(128), nullable=False)
+    access_token_encrypted = Column(Text, nullable=False, default="")
+    token_scopes = Column(String(256), default="", nullable=False)
+    connection_mode = Column(String(32), default="public_only", nullable=False)  # public_only | all_repos
+    repo_access_granted = Column(Boolean, default=False, nullable=False)
+    include_private = Column(Boolean, default=False, nullable=False)
+    sync_status = Column(String(32), default="idle", nullable=False)  # idle | syncing | error
+    last_synced_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+    user = relationship("User")
+    repositories = relationship("GitHubRepository", back_populates="connection", cascade="all, delete-orphan")
+
+
+class GitHubRepository(Base):
+    """
+    Metadata catalog of repositories discovered under the candidate's GitHub account.
+    """
+    __tablename__ = "github_repositories"
+    __table_args__ = (
+        UniqueConstraint("user_id", "github_repo_id", name="uq_github_repos_user_repo"),
+    )
+
+    id = Column(String(64), primary_key=True, index=True)
+    user_id = Column(String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    connection_id = Column(String(64), ForeignKey("github_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    github_repo_id = Column(String(64), nullable=False, index=True)
+    owner = Column(String(128), nullable=False)
+    name = Column(String(256), nullable=False)
+    full_name = Column(String(384), nullable=False, index=True)
+    html_url = Column(String(512), nullable=False)
+    description = Column(Text, default="", nullable=True)
+    default_branch = Column(String(128), default="main", nullable=False)
+    visibility = Column(String(16), default="public", nullable=False)  # public | private
+    is_fork = Column(Boolean, default=False, nullable=False)
+    is_archived = Column(Boolean, default=False, nullable=False)
+    is_empty = Column(Boolean, default=False, nullable=False)
+    primary_language = Column(String(64), default="", nullable=True)
+    languages_json = Column(Text, default="{}", nullable=False)
+    topics_json = Column(Text, default="[]", nullable=False)
+    stars_count = Column(Integer, default=0, nullable=False)
+    forks_count = Column(Integer, default=0, nullable=False)
+    open_issues_count = Column(Integer, default=0, nullable=False)
+    size_kb = Column(Integer, default=0, nullable=False)
+    pushed_at = Column(DateTime, nullable=True)
+    etag = Column(String(256), nullable=True)
+    selected_for_analysis = Column(Boolean, default=True, nullable=False)
+    priority_rank = Column(Float, default=0.0, nullable=False)
+    last_ingested_sha = Column(String(64), nullable=True)
+    analysis_status = Column(String(32), default="pending", nullable=False)  # pending|queued|analyzing|completed|failed|skipped
+    last_error = Column(Text, nullable=True)
+    last_analyzed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+    connection = relationship("GitHubConnection", back_populates="repositories")
+    analysis = relationship("GitHubProjectAnalysis", back_populates="repository", uselist=False, cascade="all, delete-orphan")
+    interview_questions = relationship("GitHubInterviewQuestion", back_populates="repository", cascade="all, delete-orphan")
+
+    @property
+    def languages(self) -> Dict[str, Any]:
+        try:
+            return json.loads(self.languages_json) if self.languages_json else {}
+        except Exception:
+            return {}
+
+    @property
+    def topics(self) -> List[str]:
+        try:
+            return json.loads(self.topics_json) if self.topics_json else []
+        except Exception:
+            return []
+
+
+class GitHubAnalysisJob(Base):
+    """
+    Persistent DB-backed job record for async GitHub repo sync & project-review agent runs.
+    Survives server restarts cleanly and drives real UI progress bars.
+    """
+    __tablename__ = "github_analysis_jobs"
+
+    id = Column(String(64), primary_key=True, index=True)
+    user_id = Column(String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    status = Column(String(32), default="queued", nullable=False, index=True)  # queued|running|completed|partial|failed|cancelled
+    trigger_source = Column(String(32), default="manual_sync", nullable=False)  # post_connect|manual_sync|single_repo|batch
+    repo_ids_json = Column(Text, default="[]", nullable=False)
+    auto_analyze_limit = Column(Integer, default=5, nullable=False)
+    force_refresh = Column(Boolean, default=False, nullable=False)
+    total_repos = Column(Integer, default=0, nullable=False)
+    processed_repos = Column(Integer, default=0, nullable=False)
+    succeeded_repos = Column(Integer, default=0, nullable=False)
+    failed_repos = Column(Integer, default=0, nullable=False)
+    skipped_repos = Column(Integer, default=0, nullable=False)
+    current_repo = Column(String(384), nullable=True)
+    current_stage = Column(String(128), nullable=True)
+    error_summary = Column(Text, nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False, index=True)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class GitHubProjectAnalysis(Base):
+    """
+    Structured project inspection report, health score, deterministic checks,
+    actionable improvements, and grounded resume bullets for a GitHub repository.
+    """
+    __tablename__ = "github_project_analyses"
+
+    id = Column(String(64), primary_key=True, index=True)
+    user_id = Column(String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    repo_id = Column(String(64), ForeignKey("github_repositories.id", ondelete="CASCADE"), unique=True, nullable=False, index=True)
+    commit_sha = Column(String(64), nullable=True)
+    project_summary = Column(Text, default="", nullable=False)
+    architecture_overview = Column(Text, default="", nullable=False)
+    tech_stack_json = Column(Text, default="[]", nullable=False)
+    files_inspected_json = Column(Text, default="[]", nullable=False)
+    health_score = Column(Integer, default=0, nullable=False)
+    readiness_breakdown_json = Column(Text, default="[]", nullable=False)
+    deterministic_findings_json = Column(Text, default="[]", nullable=False)
+    improvements_json = Column(Text, default="[]", nullable=False)
+    resume_bullets_json = Column(Text, default="[]", nullable=False)
+    generation_source = Column(String(64), default="local_knowledge_base", nullable=False)
+    used_external_api = Column(Boolean, default=False, nullable=False)
+    is_local_fallback = Column(Boolean, default=True, nullable=False)
+    provider_name = Column(String(128), default="local-deterministic-analyzer", nullable=False)
+    provider_label = Column(String(128), default="Local Deterministic Inspector & Knowledge Base", nullable=False)
+    generation_notice = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+    repository = relationship("GitHubRepository", back_populates="analysis")
+
+
+class GitHubInterviewQuestion(Base):
+    """
+    Implementation-grounded interview question derived from a candidate's GitHub repository.
+    """
+    __tablename__ = "github_interview_questions"
+
+    id = Column(String(64), primary_key=True, index=True)
+    user_id = Column(String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    repo_id = Column(String(64), ForeignKey("github_repositories.id", ondelete="CASCADE"), nullable=False, index=True)
+    analysis_id = Column(String(64), ForeignKey("github_project_analyses.id", ondelete="CASCADE"), nullable=False, index=True)
+    question_text = Column(Text, nullable=False)
+    category = Column(String(64), default="implementation", nullable=False)  # architecture|implementation|tradeoff|debugging|testing|scaling|security
+    difficulty = Column(String(32), default="Intermediate", nullable=False)
+    target_role_tag = Column(String(64), default="", nullable=True)
+    evidence_file = Column(String(512), default="", nullable=True)
+    evidence_detail = Column(Text, default="", nullable=True)
+    why_asked = Column(Text, default="", nullable=True)
+    expected_points_json = Column(Text, default="[]", nullable=False)
+    follow_up_hint = Column(Text, default="", nullable=True)
+    generation_source = Column(String(64), default="local_knowledge_base", nullable=False)
+    used_external_api = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+
+    repository = relationship("GitHubRepository", back_populates="interview_questions")
 
 
 def seed_initial_data(db):

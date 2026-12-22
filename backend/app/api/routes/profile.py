@@ -4,12 +4,13 @@ AI Career Preparation Agent
 """
 
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from ...db.database import get_db
 from ...db.models import User, Profile
 from ...schemas.profile import UserResponse, ProfileResponse, CandidateFullProfileResponse, ProfileUpdate
+from ...services.resume_analysis_service import resume_analysis_service
 from ..deps import get_current_user, verify_user_ownership
 
 router = APIRouter(prefix="/profile", tags=["Profile & Identity"])
@@ -44,13 +45,15 @@ def get_candidate_profile(
 @router.put("", response_model=ProfileResponse)
 def update_candidate_profile(
     update_data: ProfileUpdate,
+    response: Response,
     user_id: Optional[str] = Query(None, description="Candidate User ID"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
     Updates candidate career preferences, target role, and biography.
-    Requires verified authentication and strict tenant ownership.
+    When target_role changes and a resume analysis exists, automatically recalculates
+    the saved ATS score against the new role taxonomy.
     """
     effective_id = verify_user_ownership(user_id, current_user)
 
@@ -60,6 +63,8 @@ def update_candidate_profile(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Candidate account '{effective_id}' was not found."
         )
+
+    previous_target_role = (user.target_role or "").strip()
 
     if update_data.name is not None:
         user.name = update_data.name
@@ -81,6 +86,9 @@ def update_candidate_profile(
         user.role = update_data.role
         if update_data.target_role is None:
             user.target_role = update_data.role
+
+    new_target_role = (user.target_role or "").strip()
+    role_changed = bool(new_target_role) and new_target_role.lower() != previous_target_role.lower()
 
     profile = db.query(Profile).filter(Profile.user_id == effective_id).first()
     if not profile:
@@ -105,4 +113,20 @@ def update_candidate_profile(
 
     db.commit()
     db.refresh(profile)
+
+    # Automatically recalculate saved ATS score if target role changed
+    response.headers["X-ATS-Recalculated"] = "false"
+    if role_changed:
+        try:
+            recalc = resume_analysis_service.recalculate_for_target_role(
+                db=db,
+                user_id=effective_id,
+                new_target_role=new_target_role,
+            )
+            if recalc is not None:
+                response.headers["X-ATS-Recalculated"] = "true"
+                response.headers["X-ATS-Score"] = str(recalc.ats_score)
+        except Exception:
+            db.rollback()
+
     return ProfileResponse.model_validate(profile)

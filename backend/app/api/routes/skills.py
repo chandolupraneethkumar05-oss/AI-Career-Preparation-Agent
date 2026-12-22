@@ -22,6 +22,7 @@ from ...schemas.skill import (
 from ...services.skill_service import get_all_skills, get_user_skill_profile, upsert_skill_gap
 from ...services.primer_service import get_skill_primer, verify_primer_quiz
 from ...services.ai.llm.llm_service import get_skill_gap_llm_service
+from ...services.ai.provenance import classify_provider
 from ..deps import get_current_user, verify_user_ownership
 
 router = APIRouter(prefix="/skills", tags=["Skills & Radar Analysis"])
@@ -119,8 +120,12 @@ Provide an executive skill gap analysis and remediation plan. Return STRICTLY JS
     system_instruction = "You are a Principal Engineering Coach guiding high-impact technical remediation."
     
     try:
-        raw = llm.generate(prompt=prompt, system_instruction=system_instruction, temperature=0.2)
-        if raw and "{" in raw and "}" in raw:
+        if hasattr(llm, "generate_with_meta"):
+            raw, used_provider = llm.generate_with_meta(prompt=prompt, system_instruction=system_instruction, temperature=0.2)
+        else:
+            raw = llm.generate(prompt=prompt, system_instruction=system_instruction, temperature=0.2)
+            used_provider = llm.__class__.__name__
+        if raw and "{" in raw and "}" in raw and not raw.startswith("Local Grounded Engine"):
             cleaned = raw.strip()
             if cleaned.startswith("```json"):
                 cleaned = cleaned[7:]
@@ -129,17 +134,20 @@ Provide an executive skill gap analysis and remediation plan. Return STRICTLY JS
             if cleaned.endswith("```"):
                 cleaned = cleaned[:-3]
             ai_data = json.loads(cleaned.strip())
+            prov = classify_provider(used_provider)
             return {
                 "user_id": effective_user_id,
                 "target_role": profile.target_role,
                 "overall_readiness": profile.overall_readiness,
                 "ai_analysis": ai_data,
                 "gaps": gaps_summary,
+                **prov,
             }
     except Exception:
         pass
 
     # High-reliability fallback
+    fallback_prov = classify_provider("local-grounded-engine")
     fallback_analysis = {
         "verdict": f"Candidate demonstrates {profile.overall_readiness}% alignment for {profile.target_role}. Key focus needed on high-priority technical competencies.",
         "readiness_tier": "Near Ready" if profile.overall_readiness >= 70 else "Foundation Needed",
@@ -160,6 +168,7 @@ Provide an executive skill gap analysis and remediation plan. Return STRICTLY JS
         "overall_readiness": profile.overall_readiness,
         "ai_analysis": fallback_analysis,
         "gaps": gaps_summary,
+        **fallback_prov,
     }
 
 

@@ -15,6 +15,7 @@ import {
   HelpCircle,
   FileText
 } from 'lucide-react';
+import GitHubIcon from './github/GitHubIcon';
 import { useAuth } from '../context/AuthContext';
 
 export default function Sidebar({ collapsed, setCollapsed, mobileOpen = false, setMobileOpen = () => {} }) {
@@ -36,6 +37,7 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen = false, s
       items: [
         { to: '/ats', label: 'Resume / ATS', icon: FileSearch },
         { to: '/resume-builder', label: 'Resume Builder', icon: FileText },
+        { to: '/projects', label: 'GitHub Projects', icon: GitHubIcon },
         { to: '/progress', label: 'Progress & Insights', icon: TrendingUp },
         { to: '/settings', label: 'Settings', icon: Settings },
         { to: '/help', label: 'Help & Guide', icon: HelpCircle },

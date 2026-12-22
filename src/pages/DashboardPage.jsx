@@ -41,7 +41,7 @@ import ConceptPrimerModal from '../components/ConceptPrimerModal';
 
 export default function DashboardPage() {
   const navigate = useNavigate();
-  const { user, addXP, updateUser } = useAuth();
+  const { user, addXP, updateTargetRole } = useAuth();
   const { session, history } = useInterview();
 
   // Dialog states
@@ -72,9 +72,21 @@ export default function DashboardPage() {
   const hasPracticedToday = useMemo(() => activityService.hasPracticedToday(userActivities), [userActivities]);
   const streakCount = user?.streak || calculatedStreak || 0;
 
-  const atsData = useMemo(() => storageService.getATSResult(), []);
-  const skillProfile = useMemo(() => storageService.getSkillProfile(), []);
-  const [liveSkillProfile, setLiveSkillProfile] = useState(() => storageService.getSkillProfile());
+  const [atsData, setAtsData] = useState(() => storageService.getATSResult(user?.id));
+  const [liveSkillProfile, setLiveSkillProfile] = useState(() => storageService.getSkillProfile(user?.id));
+
+  useEffect(() => {
+    setAtsData(storageService.getATSResult(user?.id));
+    const onRoleUpdated = (e) => {
+      if (e?.detail?.atsResult) {
+        setAtsData(e.detail.atsResult);
+      } else {
+        setAtsData(storageService.getATSResult(user?.id));
+      }
+    };
+    window.addEventListener('career:target-role-updated', onRoleUpdated);
+    return () => window.removeEventListener('career:target-role-updated', onRoleUpdated);
+  }, [user?.id, user?.targetRole]);
 
   useEffect(() => {
     let mounted = true;
@@ -89,7 +101,7 @@ export default function DashboardPage() {
         if (import.meta.env.DEV) console.debug('[DashboardPage] live skill profile fetch error:', err);
       });
     return () => { mounted = false; };
-  }, [user?.id]);
+  }, [user?.id, user?.targetRole]);
 
   // Next Best Action from Autonomous Agent Decision Engine
   const [liveNextAction, setLiveNextAction] = useState(() => agentDecisionEngine.getNextBestAction());
@@ -117,13 +129,13 @@ export default function DashboardPage() {
   const nextPrimarySkill = activeNextAction?.primary_skill || activeNextAction?.primarySkill || 'Distributed Caching';
 
   // Real ATS Metrics
-  const hasAts = Boolean(atsData && atsData.overallScore !== undefined);
-  const atsScore = hasAts ? atsData.overallScore : null;
+  const hasAts = Boolean(atsData && (atsData.ats_score !== undefined || atsData.overallScore !== undefined));
+  const atsScore = hasAts ? (atsData.ats_score ?? atsData.overallScore) : null;
 
   // Real Interview History & Readiness Metrics
   const hasInterviews = Array.isArray(history) && history.length > 0;
   const currentReadiness = hasInterviews
-    ? (skillProfile?.overallReadiness ?? Math.round(history.reduce((a, b) => a + (b.score || 0), 0) / history.length))
+    ? (liveSkillProfile?.overall_readiness ?? liveSkillProfile?.overallReadiness ?? Math.round(history.reduce((a, b) => a + (b.score || 0), 0) / history.length))
     : (session.summaryResult?.scores?.overall || null);
 
   // User details
@@ -177,17 +189,18 @@ export default function DashboardPage() {
     return skills;
   }, [session, liveSkillProfile]);
 
-  // Handle Edit Profile Save
-  const handleSaveProfile = (e) => {
+  // Handle Edit Profile Save (persists to backend & auto-recalculates ATS score)
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
-    if (updateUser) {
-      updateUser({
+    if (updateTargetRole) {
+      const updatedAts = await updateTargetRole(profileRole, {
         name: profileName.trim() || user?.name || 'Candidate',
-        targetRole: profileRole,
-        role: profileRole,
         difficulty: profileDifficulty,
         gradYear: profileGradYear
       });
+      if (updatedAts) {
+        setAtsData(updatedAts);
+      }
     }
     setShowEditProfileModal(false);
   };

@@ -5,8 +5,13 @@ export const MOCK_ROLES = [
   'Software Engineer',
   'Data Scientist',
   'AI Engineer',
+  'Frontend Developer',
+  'Backend Engineer',
   'Full Stack Web Developer',
-  'DevOps & Cloud Engineer'
+  'DevOps & Cloud Engineer',
+  'Data Engineer',
+  'Mobile Developer',
+  'Security Engineer'
 ];
 
 export const INTERVIEW_TYPES = [

@@ -77,6 +77,7 @@ class InterviewStartRequest(BaseModel):
     job_description: Optional[str] = Field(default="", description="Optional Job Description text for tailored question generation")
     technologies: Optional[List[str]] = Field(default_factory=list, description="Target technologies/languages (e.g., ['Java'], ['Python', 'SQL'])")
     strict_tech_focus: Optional[bool] = Field(default=False, description="When True, strictly restricts all questions to specified technologies")
+    github_repo_id: Optional[str] = Field(default=None, description="Optional GitHub repository ID for project implementation deep-dive interviews")
 
 
 class InterviewQuestionResponse(BaseModel):

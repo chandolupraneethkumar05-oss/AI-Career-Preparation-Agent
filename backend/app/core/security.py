@@ -673,6 +673,7 @@ def create_oauth_state(
     redirect_to: str = "/dashboard",
     expected_role: Optional[str] = None,
     expires_seconds: int = 600,
+    extra_claims: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Creates a signed, short-lived OAuth CSRF state token."""
     now_ts = int(time.time())
@@ -686,6 +687,10 @@ def create_oauth_state(
         "iat": now_ts,
         "exp": now_ts + expires_seconds,
     }
+    if extra_claims:
+        for k, v in extra_claims.items():
+            if k not in {"purpose", "iat", "exp", "nonce", "provider"}:
+                payload[k] = v
     header = {"alg": ALGORITHM, "typ": "OAUTH_STATE"}
     header_b64 = _b64url_encode(json.dumps(header, separators=(",", ":")).encode("utf-8"))
     payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
@@ -745,3 +750,38 @@ def verify_and_consume_oauth_state(
             db.rollback()
             return None
     return payload
+
+
+def _get_token_fernet():
+    """
+    Returns a Fernet symmetric cipher for encrypting third-party OAuth tokens at rest.
+    Requires TOKEN_ENCRYPTION_KEY in production (fails closed); derives from JWT secret
+    only in non-production development/test environments.
+    """
+    from cryptography.fernet import Fernet
+
+    raw_key = str(get_runtime_setting("TOKEN_ENCRYPTION_KEY", "TOKEN_ENCRYPTION_KEY") or "").strip()
+    if not raw_key:
+        if is_runtime_production():
+            raise RuntimeError(
+                "TOKEN_ENCRYPTION_KEY must be configured in production to store OAuth tokens securely."
+            )
+        raw_key = f"dev-token-enc:{get_secret_key()}"
+    derived = base64.urlsafe_b64encode(hashlib.sha256(raw_key.encode("utf-8")).digest())
+    return Fernet(derived)
+
+
+def encrypt_secret(plaintext: str) -> str:
+    """Encrypts a sensitive secret string (e.g., GitHub OAuth token) for DB storage."""
+    if not plaintext:
+        return ""
+    fernet = _get_token_fernet()
+    return fernet.encrypt(plaintext.encode("utf-8")).decode("ascii")
+
+
+def decrypt_secret(ciphertext: str) -> str:
+    """Decrypts an encrypted secret string from DB storage."""
+    if not ciphertext:
+        return ""
+    fernet = _get_token_fernet()
+    return fernet.decrypt(ciphertext.encode("ascii")).decode("utf-8")

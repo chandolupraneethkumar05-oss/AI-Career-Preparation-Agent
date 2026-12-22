@@ -45,7 +45,7 @@ const TIMEZONE_OPTIONS = [
 ];
 
 export default function SettingsPage() {
-  const { user, updateUser, logout } = useAuth();
+  const { user, updateTargetRole, logout } = useAuth();
   const { setup, updateSetup } = useInterview();
   const { theme: activeTheme, setTheme: changeTheme, availableThemes } = useTheme();
   const navigate = useNavigate();
@@ -122,13 +122,10 @@ export default function SettingsPage() {
 
   const handleSave = async (e) => {
     e.preventDefault();
-    const currentUserId = user?.id || 'usr_candidate';
     const finalRole = isCustomRole ? (customRoleInput.trim() || 'Software Engineer') : role;
     setRole(finalRole);
-    updateUser({ name, role: finalRole, targetRole: finalRole });
     updateSetup({ targetRole: finalRole, difficulty });
-    profileApi.updateProfile({ target_role: finalRole, role: finalRole, name }, currentUserId).catch(() => {});
-
+    await updateTargetRole(finalRole, { name });
 
     const newReminderPrefs = {
       enabled: reminderEnabled,
@@ -138,7 +135,7 @@ export default function SettingsPage() {
       timezone: reminderTimezone,
       frequency: reminderFrequency,
       method: 'email',
-      target_role: role
+      target_role: finalRole
     };
 
     await reminderApi.updatePreferences(newReminderPrefs);

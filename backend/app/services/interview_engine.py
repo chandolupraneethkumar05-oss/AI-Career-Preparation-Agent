@@ -26,6 +26,9 @@ from ..db.models import (
     Profile,
     InterviewExperience,
     InterviewExperienceQuestion,
+    GitHubRepository,
+    GitHubProjectAnalysis,
+    GitHubInterviewQuestion,
 )
 from ..schemas.interview import (
     InterviewStartRequest,
@@ -211,6 +214,51 @@ class InterviewEngine:
         if vault_chunks:
             effective_chunks = vault_chunks + effective_chunks
 
+        # Integrate GitHub project context when candidate practices a specific repository
+        linked_repo_id = getattr(request, "github_repo_id", None)
+        project_summary_text = ""
+        if linked_repo_id:
+            gh_repo = db.query(GitHubRepository).filter(
+                GitHubRepository.id == linked_repo_id,
+                GitHubRepository.user_id == user_id,
+            ).first()
+            if gh_repo:
+                gh_analysis = db.query(GitHubProjectAnalysis).filter(
+                    GitHubProjectAnalysis.repo_id == gh_repo.id,
+                    GitHubProjectAnalysis.user_id == user_id,
+                ).first()
+                gh_qs = db.query(GitHubInterviewQuestion).filter(
+                    GitHubInterviewQuestion.repo_id == gh_repo.id,
+                    GitHubInterviewQuestion.user_id == user_id,
+                ).limit(5).all()
+                gh_chunks = []
+                if gh_analysis:
+                    project_summary_text = (
+                        f"Project: {gh_repo.name} ({gh_repo.primary_language or 'Multi-language'})\n"
+                        f"Summary: {gh_analysis.project_summary}\n"
+                        f"Architecture: {gh_analysis.architecture_overview}"
+                    )
+                    gh_chunks.append({
+                        "id": f"gh_ctx_{gh_repo.id}",
+                        "topic": gh_repo.name,
+                        "content": project_summary_text,
+                        "source": "GitHub Repository Analysis",
+                    })
+                for gq in gh_qs:
+                    gh_chunks.append({
+                        "id": f"gh_q_{gq.id}",
+                        "topic": gq.category,
+                        "content": f"[GitHub Project Question • {gh_repo.name} ({gq.evidence_file or 'repo'})]: {gq.question_text}",
+                        "source": "GitHub Project",
+                    })
+                if gh_chunks:
+                    effective_chunks = gh_chunks + effective_chunks
+                if not effective_techs and gh_analysis:
+                    try:
+                        effective_techs = json.loads(gh_analysis.tech_stack_json or "[]")[:5]
+                    except Exception:
+                        pass
+
         session_ctx = {
             "session_id": session_id,
             "role": target_role,
@@ -219,7 +267,7 @@ class InterviewEngine:
             "interview_language": interview_lang,
             "feedback_language": feedback_lang,
             "session_number": past_session_count + 1,
-            "resume_text": "",
+            "resume_text": project_summary_text,
             "job_description": getattr(request, "job_description", "") or "",
             "technologies": effective_techs,
             "strict_tech_focus": strict_tech_focus or bool(requested_techs)
@@ -266,6 +314,7 @@ class InterviewEngine:
             job_description=getattr(request, "job_description", "") or "",
             technologies_json=json.dumps(effective_techs),
             strict_tech_focus=strict_tech_focus or bool(requested_techs),
+            github_repo_id=linked_repo_id,
             started_at=now,
             created_at=now
         )

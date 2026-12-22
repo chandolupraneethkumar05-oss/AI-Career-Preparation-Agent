@@ -68,9 +68,16 @@ export default function SkillGapPage() {
         if (mounted) setLoading(false);
       });
     return () => { mounted = false; };
-  }, [currentUserId]);
+  }, [currentUserId, user?.targetRole]);
 
   const [displayRole, setDisplayRole] = useState(user?.targetRole || user?.role || profileData?.target_role || setup?.targetRole || 'Software Engineer');
+
+  useEffect(() => {
+    const activeRole = user?.targetRole || user?.role;
+    if (activeRole) {
+      setDisplayRole(activeRole);
+    }
+  }, [user?.targetRole, user?.role]);
 
   // Run dynamic skill analysis as fallback, isolated to this candidate and their selected role
   const analysis = analyzeSkillGaps(session.summaryResult, session.answers, displayRole, currentUserId);

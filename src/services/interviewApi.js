@@ -72,6 +72,7 @@ export const interviewApi = {
     jobDescription = '',
     technologies = [],
     strictTechFocus = false,
+    githubRepoId = null,
     userId = null
   }) {
     const effectiveUserId = resolveUserId(userId);
@@ -95,7 +96,8 @@ export const interviewApi = {
           interview_mode: interviewMode,
           job_description: jobDescription || '',
           technologies,
-          strict_tech_focus: strictTechFocus
+          strict_tech_focus: strictTechFocus,
+          ...(githubRepoId ? { github_repo_id: githubRepoId } : {})
         })
       });
 

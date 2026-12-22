@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { X, Sparkles, AlertCircle, CheckCircle2, ArrowRight, Loader2, Target } from 'lucide-react';
 import { resumeBuilderApi } from '../../services/resumeBuilderApi';
 import { resumeApi } from '../../services/resumeApi';
+import GenerationSourceBadge from '../GenerationSourceBadge';
 
 export default function AnalyzeResumeModal({
   isOpen,
@@ -153,14 +154,25 @@ export default function AnalyzeResumeModal({
                   Overall ATS Score
                 </span>
                 <div className="text-4xl font-black text-emerald-800 my-1">
-                  {result.overall_score || result.score || 0}
+                  {result.ats_score ?? result.overallScore ?? result.overall_score ?? result.score ?? 0}
                   <span className="text-lg font-normal text-emerald-600">/100</span>
                 </div>
                 <p className="text-xs text-emerald-800 max-w-sm mt-1">
-                  {result.score_summary ||
+                  {result.analysis_summary ||
+                    result.score_summary ||
                     result.summary ||
                     'Your resume has been processed against ATS evaluation criteria.'}
                 </p>
+                <div className="mt-3">
+                  <GenerationSourceBadge
+                    usedExternalApi={result.used_external_api}
+                    isLocalFallback={result.is_local_fallback}
+                    generationSource={result.generation_source}
+                    providerName={result.provider_name}
+                    providerLabel={result.provider_label}
+                    generationNotice={result.generation_notice}
+                  />
+                </div>
               </div>
 
               {/* Quick metrics summary */}

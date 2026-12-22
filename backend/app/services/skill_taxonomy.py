@@ -95,10 +95,57 @@ CANONICAL_SKILL_ALIASES: Dict[str, List[str]] = {
     "Communication": ["communication", "star framework", "behavioral", "soft skills", "interpersonal", "communication (star)", "clarity"],
 
     # Data Analytics & Visualization
-    "Statistics": ["statistics", "biostatistics", "statistical modeling", "hypothesis testing", "a/b testing"],
+    "Statistics": ["statistics", "biostatistics", "statistical modeling", "hypothesis testing"],
+    "A/B Testing": ["a/b testing", "ab testing", "split testing", "experimentation"],
     "Tableau": ["tableau"],
     "Power BI": ["power bi", "powerbi"],
-    "Data Visualization": ["data visualization", "matplotlib", "seaborn", "plotly"]
+    "Data Visualization": ["data visualization", "matplotlib", "seaborn", "plotly"],
+
+    # Cloud, DevOps & Observability
+    "Cloud": ["cloud", "cloud computing", "cloud infrastructure"],
+    "Terraform": ["terraform", "iac", "infrastructure as code"],
+    "Ansible": ["ansible"],
+    "Jenkins": ["jenkins"],
+    "Prometheus": ["prometheus"],
+    "Grafana": ["grafana"],
+    "Vector Databases": ["vector database", "vector databases", "pinecone", "weaviate", "chroma", "chromadb", "qdrant", "milvus", "faiss"],
+
+    # Backend, APIs & Messaging
+    "GraphQL": ["graphql"],
+    "gRPC": ["grpc"],
+    "RabbitMQ": ["rabbitmq"],
+    "Kafka": ["kafka", "apache kafka"],
+    "Database Optimization": ["database optimization", "query optimization", "indexing", "query tuning"],
+
+    # Data Engineering
+    "Data Warehousing": ["data warehousing", "data warehouse", "redshift"],
+    "ETL Pipelines": ["etl", "etl pipeline", "etl pipelines", "elt", "data pipeline", "data pipelines"],
+    "Data Modeling": ["data modeling", "dimensional modeling", "star schema"],
+    "BigQuery": ["bigquery", "big query"],
+    "Snowflake": ["snowflake"],
+    "dbt": ["dbt", "data build tool"],
+    "Scala": ["scala"],
+
+    # Mobile & Frontend Performance
+    "React Native": ["react native"],
+    "Flutter": ["flutter", "dart"],
+    "iOS": ["ios", "xcode", "swiftui", "uikit"],
+    "Android": ["android", "jetpack compose"],
+    "State Management": ["state management", "bloc", "riverpod", "zustand", "mobx"],
+    "Swift": ["swift"],
+    "Kotlin": ["kotlin"],
+    "Firebase": ["firebase", "firestore"],
+    "Mobile UI/UX": ["mobile ui", "mobile ux", "mobile ui/ux", "responsive mobile"],
+    "Web Performance": ["web performance", "core web vitals", "lighthouse"],
+
+    # Security
+    "Security": ["security", "appsec", "cybersecurity", "owasp"],
+    "Network Protocols": ["network protocols", "tcp/ip", "http/2", "tls", "ssl", "dns"],
+    "Vulnerability Assessment": ["vulnerability assessment", "vulnerability scanning", "nessus"],
+    "Penetration Testing": ["penetration testing", "pentesting", "pen testing"],
+    "Cryptography": ["cryptography", "encryption", "aes", "rsa", "bcrypt", "hmac"],
+    "SIEM": ["siem", "splunk", "elk stack", "sentinel"],
+    "Reverse Engineering": ["reverse engineering", "ghidra", "disassembly"]
 }
 
 # Inverted index: lowercase alias -> canonical name
@@ -271,18 +318,23 @@ ROLE_ALIASES = {
     "frontend engineer": "Frontend Developer",
     "full stack developer": "Full Stack Web Developer",
     "full stack web developer": "Full Stack Web Developer",
+    "full stack engineer": "Full Stack Web Developer",
+    "full stack software engineer": "Full Stack Web Developer",
     "fullstack": "Full Stack Web Developer",
     "full stack": "Full Stack Web Developer",
     "devops engineer": "DevOps & Cloud Engineer",
+    "devops / cloud engineer": "DevOps & Cloud Engineer",
     "devops": "DevOps & Cloud Engineer",
     "cloud engineer": "DevOps & Cloud Engineer",
     "data engineer": "Data Engineer",
     "data engineering": "Data Engineer",
     "mobile developer": "Mobile Developer",
+    "mobile app developer": "Mobile Developer",
     "mobile engineer": "Mobile Developer",
     "android developer": "Mobile Developer",
     "ios developer": "Mobile Developer",
     "security engineer": "Security Engineer",
+    "cybersecurity engineer": "Security Engineer",
     "cybersecurity": "Security Engineer"
 }
 

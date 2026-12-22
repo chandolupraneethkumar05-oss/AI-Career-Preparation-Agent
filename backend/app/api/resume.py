@@ -11,7 +11,8 @@ from ..db.database import get_db
 from ..db.models import User, ResumeAnalysis
 from ..schemas.resume import (
     ResumeAnalysisResponse,
-    ResumeHistoryResponse
+    ResumeHistoryResponse,
+    ResumeRecalculateRequest
 )
 from ..services.resume_extractor import ResumeExtractionError
 from ..services.resume_analysis_service import resume_analysis_service
@@ -76,6 +77,30 @@ async def analyze_resume(
         raise HTTPException(status_code=400, detail=ext_err.message)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Error analyzing resume: {str(exc)}")
+
+
+@router.post("/recalculate", response_model=ResumeAnalysisResponse)
+def recalculate_resume_for_role(
+    payload: ResumeRecalculateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Automatically recalculates the candidate's saved ATS score against a new target role
+    using persisted extracted skills, section flags, and impact metrics (no re-upload, no XP awarded).
+    """
+    recalculated = resume_analysis_service.recalculate_for_target_role(
+        db=db,
+        user_id=current_user.id,
+        new_target_role=payload.target_role,
+        analysis_id=payload.analysis_id,
+    )
+    if not recalculated:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No saved resume analysis found to recalculate. Please analyze a resume first."
+        )
+    return recalculated
 
 
 @router.get("/latest", response_model=ResumeAnalysisResponse)

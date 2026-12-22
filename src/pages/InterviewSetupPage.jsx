@@ -232,8 +232,15 @@ const POPULAR_ROLES = [
 
 export default function InterviewSetupPage() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, updateTargetRole } = useAuth();
   const { setup, updateSetup } = useInterview();
+  const githubRepoId = useMemo(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('repo') || null;
+    } catch {
+      return null;
+    }
+  }, []);
 
   const [selectedPreset, setSelectedPreset] = useState(null);
 
@@ -365,10 +372,11 @@ export default function InterviewSetupPage() {
       jobDescription: jobDescription.trim(),
       totalQuestions,
       technologies: selectedTechs,
-      strictTechFocus: strictTechFocus
+      strictTechFocus: strictTechFocus,
+      githubRepoId
     });
     if (user?.id) {
-      profileApi.updateProfile({ target_role: finalRole, role: finalRole }, user.id).catch(() => {});
+      updateTargetRole(finalRole).catch(() => {});
     }
 
     if (interviewMode === 'peer_chamber') {

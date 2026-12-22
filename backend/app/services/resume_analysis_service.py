@@ -31,7 +31,8 @@ from .skill_taxonomy import (
     get_canonical_role,
     normalize_skill
 )
-from .ai.llm.llm_service import get_llm_service, get_resume_llm_service
+from .ai.llm.llm_service import get_llm_service, get_resume_llm_service, LocalGroundedLLMService, CascadingLLMService
+from .ai.provenance import build_resume_provenance
 from .skill_service import upsert_skill_gap, sync_unified_skill_profile
 from .activity_service import record_activity
 from .recommendation_service import evaluate_next_best_action
@@ -439,20 +440,31 @@ class ResumeAnalysisService:
 
         # 9. Optional LLM Qualitative Contextual Enhancement
         # Notice: LLM CANNOT overwrite deterministic ats_score or breakdown_data, and cannot add unverified skills.
+        summary_enhanced_by_llm = False
+        llm_provider_name: Optional[str] = None
         try:
             llm_service = get_resume_llm_service()
-            if hasattr(llm_service, "analyze_resume"):
+            if not isinstance(llm_service, LocalGroundedLLMService) and hasattr(llm_service, "analyze_resume"):
                 llm_analysis = llm_service.analyze_resume(
                     resume_text=cleaned_text,
                     target_role=canonical_role,
                     job_description=job_description
                 )
                 if llm_analysis and isinstance(llm_analysis, dict):
-                    # Validate any AI-suggested extracted skills against actual text
+                    # Validate any AI-suggested extracted skills against actual text using word boundaries
                     if llm_analysis.get("extracted_skills"):
                         for s in llm_analysis["extracted_skills"]:
                             norm = normalize_skill(s)
-                            if norm.lower() in cleaned_text.lower():
+                            if not norm:
+                                continue
+                            if norm.lower() in {"c", "r"}:
+                                skill_pat = re.compile(
+                                    rf"(?:\b{re.escape(norm)}\b\s+(?:programming|language|code|script))|(?:\b(?:using|in)\s+{re.escape(norm)}\b)",
+                                    re.IGNORECASE,
+                                )
+                            else:
+                                skill_pat = re.compile(rf"(?:^|[^A-Za-z0-9]){re.escape(norm)}(?:[^A-Za-z0-9]|$)", re.IGNORECASE)
+                            if skill_pat.search(cleaned_text):
                                 if norm not in extracted_skills:
                                     extracted_skills.append(norm)
                         extracted_skills = sorted(list(set(extracted_skills)))
@@ -460,9 +472,31 @@ class ResumeAnalysisService:
                     # LLM summary enhancement (without inventing ungrounded scores)
                     if llm_analysis.get("summary") and isinstance(llm_analysis["summary"], str) and len(llm_analysis["summary"].strip()) > 20:
                         summary_text = llm_analysis["summary"].strip()
+                        if isinstance(llm_service, CascadingLLMService):
+                            candidate_pid = llm_service.last_provider_used
+                        else:
+                            candidate_pid = (
+                                llm_service._provider_id()
+                                if hasattr(llm_service, "_provider_id")
+                                else llm_service.__class__.__name__
+                            )
+                        llm_provider_name = (
+                            candidate_pid.strip()
+                            if isinstance(candidate_pid, str) and candidate_pid.strip()
+                            else llm_service.__class__.__name__
+                        )
+                        summary_enhanced_by_llm = bool(
+                            llm_provider_name and "local" not in llm_provider_name.lower()
+                        )
 
         except Exception as e:
             logger.warning("Resume analysis LLM contextual enhancement skipped: %s", e)
+
+        provenance = build_resume_provenance(
+            summary_enhanced_by_llm=summary_enhanced_by_llm,
+            llm_provider_name=llm_provider_name,
+            is_recalculation=False,
+        )
 
         # 10. Persist to Database & Update Career State (if DB session active)
         analysis_id = f"ats-{uuid.uuid4().hex[:12]}"
@@ -478,6 +512,16 @@ class ResumeAnalysisService:
                 target_role=canonical_role,
                 ats_score=ats_score,
                 analysis_summary=summary_text,
+                impact_metrics_count=len(impact_lines),
+                used_custom_jd=has_job_description,
+                is_role_aligned=is_role_aligned,
+                score_basis=score_basis,
+                generation_source=provenance["generation_source"],
+                used_external_api=provenance["used_external_api"],
+                is_local_fallback=provenance["is_local_fallback"],
+                provider_name=provenance["provider_name"],
+                provider_label=provenance["provider_label"],
+                generation_notice=provenance["generation_notice"],
                 created_at=now,
                 updated_at=now
             )
@@ -516,7 +560,7 @@ class ResumeAnalysisService:
 
             # Evaluate next-best-action recommendations
             try:
-                evaluate_next_best_action(db=db, user_id=user_id, trigger_source="resume")
+                evaluate_next_best_action(db=db, user_id=user_id)
             except Exception as e:
                 logger.warning("Recommendation trigger after ATS scan: %s", e)
 
@@ -552,6 +596,13 @@ class ResumeAnalysisService:
             analysis_summary=summary_text,
             score_basis=score_basis,
             is_role_aligned=is_role_aligned,
+            is_recalculation=False,
+            generation_source=provenance["generation_source"],
+            used_external_api=provenance["used_external_api"],
+            is_local_fallback=provenance["is_local_fallback"],
+            provider_name=provenance["provider_name"],
+            provider_label=provenance["provider_label"],
+            generation_notice=provenance["generation_notice"],
             xp_earned=35,
             created_at=now,
             # Frontend backwards compatibility aliases
@@ -559,6 +610,216 @@ class ResumeAnalysisService:
             missingKeywords=all_missing_important,
             overallScore=ats_score
         )
+
+    def _resolve_target_role(self, target_role: Optional[str]) -> Tuple[str, bool, Optional[str]]:
+        """Resolves target role against canonical taxonomy without silent ML fallback."""
+        raw_role = target_role.strip() if target_role and target_role.strip() else None
+        if not raw_role:
+            return "Unspecified Role", False, "No target role was specified"
+        if raw_role in ROLE_REQUIREMENTS:
+            return raw_role, True, None
+        if raw_role.lower() in ROLE_ALIASES:
+            return ROLE_ALIASES[raw_role.lower()], True, None
+        raw_lower = raw_role.lower()
+        for key in ROLE_REQUIREMENTS.keys():
+            if key.lower() in raw_lower or raw_lower in key.lower():
+                return key, True, None
+        return raw_role, False, f"Target role '{raw_role}' is not in the predefined taxonomy"
+
+    def recalculate_for_target_role(
+        self,
+        db: Session,
+        user_id: str,
+        new_target_role: str,
+        analysis_id: Optional[str] = None,
+    ) -> Optional[ResumeAnalysisResponse]:
+        """
+        Deterministically recalculates a candidate's saved ATS analysis for a new target role.
+        Uses persisted extracted_skills, sections_detected, and impact evidence points —
+        requiring ZERO raw resume storage, ZERO re-upload, ZERO LLM calls, and ZERO XP farming.
+        Pauses/clears any prior custom JD basis so the score reflects the new target role taxonomy.
+        """
+        if not user_id or not user_id.strip():
+            raise ValueError("A valid authenticated user_id is required.")
+
+        query = db.query(ResumeAnalysis).filter(ResumeAnalysis.user_id == user_id)
+        if analysis_id:
+            record = query.filter(ResumeAnalysis.id == analysis_id).first()
+        else:
+            record = query.order_by(desc(ResumeAnalysis.created_at)).first()
+
+        if not record:
+            return None
+
+        previous_role = record.target_role
+        previous_score = int(record.ats_score or 0)
+        was_custom_jd = bool(getattr(record, "used_custom_jd", False))
+
+        extracted_skills = list(record.extracted_skills or [])
+        detected_sections = list(record.sections_detected or [])
+        existing_breakdown = list(record.score_breakdown or [])
+
+        # Preserve role-independent component scores
+        impact_score = None
+        completeness_score = None
+        for item in existing_breakdown:
+            lbl = (item.get("label") or "").lower()
+            if "impact" in lbl:
+                impact_score = max(0, min(20, int(item.get("score", 0))))
+            elif "section" in lbl or "completeness" in lbl:
+                completeness_score = max(0, min(20, int(item.get("score", 0))))
+
+        if completeness_score is None:
+            sec_score = 0
+            if "Experience" in detected_sections:
+                sec_score += 6
+            if "Education" in detected_sections:
+                sec_score += 5
+            if "Skills" in detected_sections:
+                sec_score += 5
+            if "Projects" in detected_sections:
+                sec_score += 4
+            completeness_score = min(20, sec_score)
+
+        if impact_score is None:
+            persisted_count = getattr(record, "impact_metrics_count", None)
+            if persisted_count is not None:
+                impact_score = min(20, int(persisted_count) * 5)
+            else:
+                impact_score = 0
+
+        persisted_impact_count = getattr(record, "impact_metrics_count", None)
+        if persisted_impact_count is None:
+            persisted_impact_count = impact_score // 5
+        impact_lines_placeholder = [f"metric-{i}" for i in range(int(persisted_impact_count))]
+
+        canonical_role, is_role_available, role_disclosure = self._resolve_target_role(new_target_role)
+
+        core_skills: List[str] = []
+        important_skills: List[str] = []
+        optional_skills: List[str] = []
+
+        if is_role_available:
+            reqs = ROLE_REQUIREMENTS[canonical_role]
+            core_skills = reqs.get("core_skills", [])
+            important_skills = reqs.get("important_skills", [])
+            optional_skills = reqs.get("optional_skills", [])
+
+            matched_core = [s for s in core_skills if s in extracted_skills]
+            missing_core = [s for s in core_skills if s not in extracted_skills]
+            matched_important = [s for s in important_skills if s in extracted_skills]
+            missing_important = [s for s in important_skills if s not in extracted_skills]
+            matched_optional = [s for s in optional_skills if s in extracted_skills]
+            missing_optional = [s for s in optional_skills if s not in extracted_skills]
+
+            core_ratio = len(matched_core) / max(1, len(core_skills))
+            important_ratio = len(matched_important) / max(1, len(important_skills))
+            skill_score = min(60, round((core_ratio * 40) + (important_ratio * 20)))
+
+            all_matched = sorted(list(set(matched_core + matched_important + matched_optional)))
+            all_missing_important = sorted(list(set(missing_core + missing_important)))
+            jd_note = " Previous custom job description was paused for role recalculation." if was_custom_jd else ""
+            score_basis = (
+                f"Auto-recalculated against predefined canonical taxonomy for '{canonical_role}'.{jd_note} "
+                f"Evaluative project rubric, not an official commercial ATS score."
+            )
+            is_role_aligned = True
+        else:
+            skill_score = 0
+            all_matched = extracted_skills
+            all_missing_important = []
+            missing_optional = []
+            score_basis = (
+                f"{role_disclosure} and no job description was provided. Skill match score is 0/60. "
+                f"Evaluative project rubric, not an official commercial ATS score."
+            )
+            is_role_aligned = False
+
+        ats_score = max(0, min(100, skill_score + impact_score + completeness_score))
+        breakdown_data = [
+            {
+                "label": "Role/Job Skill Match",
+                "score": skill_score,
+                "max": 60,
+                "percentage": round((skill_score / 60) * 100),
+                "status": "Strong" if skill_score >= 45 else ("Good" if skill_score >= 30 else "Needs Improvement"),
+            },
+            {
+                "label": "Quantified Impact Evidence",
+                "score": impact_score,
+                "max": 20,
+                "percentage": round((impact_score / 20) * 100),
+                "status": "Strong" if impact_score >= 15 else ("Good" if impact_score >= 10 else "Needs Improvement"),
+            },
+            {
+                "label": "Document Section Completeness",
+                "score": completeness_score,
+                "max": 20,
+                "percentage": round((completeness_score / 20) * 100),
+                "status": "Strong" if completeness_score >= 16 else ("Good" if completeness_score >= 11 else "Needs Improvement"),
+            },
+        ]
+
+        strengths, weaknesses = generate_strengths_and_weaknesses(
+            target_role=canonical_role,
+            matched_skills=all_matched,
+            missing_skills=all_missing_important,
+            detected_sections=detected_sections,
+            impact_lines=impact_lines_placeholder,
+            total_score=ats_score,
+            is_role_available=is_role_available,
+            job_description=None,
+        )
+
+        summary_text = (
+            f"ATS rubric evaluation score auto-recalculated to {ats_score}/100 for {canonical_role} "
+            f"(previously {previous_score}/100 for {previous_role}). "
+            f"Identified {len(all_matched)} matching technical skills and {len(all_missing_important)} priority skill gaps."
+        )
+        provenance = build_resume_provenance(
+            summary_enhanced_by_llm=False,
+            is_recalculation=True,
+        )
+
+        now = utc_now()
+        record.target_role = canonical_role
+        record.ats_score = ats_score
+        record.score_breakdown = breakdown_data
+        record.matched_skills = all_matched
+        record.missing_skills = all_missing_important
+        record.missing_optional_skills = missing_optional
+        record.strengths = strengths
+        record.weaknesses = weaknesses
+        record.analysis_summary = summary_text
+        record.impact_metrics_count = int(persisted_impact_count)
+        record.used_custom_jd = False
+        record.is_role_aligned = is_role_aligned
+        record.score_basis = score_basis
+        record.recalculated_from_role = previous_role
+        record.generation_source = provenance["generation_source"]
+        record.used_external_api = provenance["used_external_api"]
+        record.is_local_fallback = provenance["is_local_fallback"]
+        record.provider_name = provenance["provider_name"]
+        record.provider_label = provenance["provider_label"]
+        record.generation_notice = provenance["generation_notice"]
+        record.updated_at = now
+
+        sync_unified_skill_profile(db=db, user_id=user_id, target_role=canonical_role)
+        try:
+            evaluate_next_best_action(db=db, user_id=user_id)
+        except Exception as e:
+            logger.warning("Recommendation trigger after ATS recalculation: %s", e)
+
+        db.commit()
+        db.refresh(record)
+
+        resp = self._to_response(record)
+        resp.is_recalculation = True
+        resp.recalculated_from_role = previous_role
+        resp.previous_ats_score = previous_score
+        resp.score_delta = ats_score - previous_score
+        resp.xp_earned = 0
+        return resp
 
     def get_latest_analysis(self, db: Session, user_id: str) -> Optional[ResumeAnalysisResponse]:
         """Retrieves the most recent resume analysis for candidate."""
@@ -608,6 +869,11 @@ class ResumeAnalysisService:
         ]
         matched = record.matched_skills or []
         missing = record.missing_skills or []
+        default_prov = build_resume_provenance(summary_enhanced_by_llm=False)
+        is_aligned = getattr(record, "is_role_aligned", None)
+        if is_aligned is None:
+            is_aligned = True
+        recalc_from = getattr(record, "recalculated_from_role", None)
         return ResumeAnalysisResponse(
             id=record.id,
             user_id=record.user_id,
@@ -625,9 +891,19 @@ class ResumeAnalysisService:
             weaknesses=record.weaknesses or [],
             sections_detected=record.sections_detected or [],
             analysis_summary=record.analysis_summary or "",
-            score_basis=None,
-            is_role_aligned=True,
-            xp_earned=35,
+            score_basis=getattr(record, "score_basis", None),
+            is_role_aligned=bool(is_aligned),
+            is_recalculation=bool(recalc_from),
+            recalculated_from_role=recalc_from,
+            generation_source=getattr(record, "generation_source", None) or default_prov["generation_source"],
+            used_external_api=bool(getattr(record, "used_external_api", False)),
+            is_local_fallback=True if getattr(record, "is_local_fallback", None) is None else bool(record.is_local_fallback),
+            provider_name=getattr(record, "provider_name", None) or default_prov["provider_name"],
+            provider_label=getattr(record, "provider_label", None) or default_prov["provider_label"],
+            generation_notice=getattr(record, "generation_notice", None) or (
+                default_prov["generation_notice"] if not getattr(record, "used_external_api", False) else None
+            ),
+            xp_earned=0 if recalc_from else 35,
             created_at=record.created_at,
             matchedSkills=matched,
             missingKeywords=missing,

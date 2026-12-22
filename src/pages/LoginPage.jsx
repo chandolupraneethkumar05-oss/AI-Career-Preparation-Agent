@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { authApi } from '../services/authApi';
+import { githubApi } from '../services/githubApi';
 import OAuthProviderButtons from '../components/auth/OAuthProviderButtons';
 
 export default function LoginPage() {
@@ -76,13 +77,48 @@ export default function LoginPage() {
       setErrorMessage('');
       const redirectUri = `${window.location.origin}/login`;
       const storedRedirect = sessionStorage.getItem('talentpath_oauth_redirect') || '/dashboard';
+      const storedFlow = sessionStorage.getItem('talentpath_oauth_flow');
+
+      // Detect whether this callback is for progressive GitHub repo connection
+      let isConnectFlow = storedFlow === 'github_connect';
+      if (!isConnectFlow) {
+        try {
+          const parts = state.split('.');
+          if (parts.length === 3) {
+            const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+            const parsed = JSON.parse(atob(b64));
+            if (parsed?.provider === 'github_connect') isConnectFlow = true;
+          }
+        } catch {
+          // Ignore malformed state; backend validates signature strictly
+        }
+      }
+
+      if (isConnectFlow) {
+        githubApi.completeConnect({ code, state, redirectUri })
+          .then(() => {
+            sessionStorage.removeItem('talentpath_oauth_flow');
+            sessionStorage.removeItem('talentpath_oauth_redirect');
+            setAuthStatus('success');
+            setTimeout(() => {
+              navigate('/projects', { replace: true });
+            }, 350);
+          })
+          .catch((err) => {
+            sessionStorage.removeItem('talentpath_oauth_flow');
+            setAuthStatus('error');
+            setErrorMessage(err.message || 'GitHub repository connection failed. Please try again.');
+            navigate('/projects', { replace: true });
+          });
+        return;
+      }
 
       loginWithGithubCode(code, state, redirectUri)
         .then(() => {
           sessionStorage.removeItem('talentpath_oauth_redirect');
           setAuthStatus('success');
           setTimeout(() => {
-            navigate(storedRedirect, { replace: true });
+            navigate(storedRedirect === '/dashboard' ? '/projects?onboarding=github' : storedRedirect, { replace: true });
           }, 450);
         })
         .catch((err) => {

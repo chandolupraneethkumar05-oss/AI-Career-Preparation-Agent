@@ -20,6 +20,7 @@ const InterviewFeedbackPage = lazy(() => import('./pages/InterviewFeedbackPage')
 const SkillGapPage = lazy(() => import('./pages/SkillGapPage'));
 const ATSScannerPage = lazy(() => import('./pages/ATSScannerPage'));
 const ResumeBuilderPage = lazy(() => import('./pages/ResumeBuilderPage'));
+const GitHubProjectsPage = lazy(() => import('./pages/GitHubProjectsPage'));
 const SkillArenaPage = lazy(() => import('./pages/SkillArenaPage'));
 const ProgressPage = lazy(() => import('./pages/ProgressPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
@@ -73,6 +74,7 @@ export default function App() {
                   <Route path="/skill-arena" element={<SkillArenaPage />} />
                   <Route path="/ats" element={<ATSScannerPage />} />
                   <Route path="/resume-builder" element={<ResumeBuilderPage />} />
+                  <Route path="/projects" element={<GitHubProjectsPage />} />
                   <Route path="/skill-gap" element={<SkillGapPage />} />
                   <Route path="/progress" element={<ProgressPage />} />
                   <Route path="/settings" element={<SettingsPage />} />

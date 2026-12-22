@@ -22,6 +22,7 @@ import CircularScore from '../components/CircularScore';
 import ProgressBar from '../components/ProgressBar';
 import Badge from '../components/Badge';
 import SegmentedControl from '../components/SegmentedControl';
+import GenerationSourceBadge from '../components/GenerationSourceBadge';
 import { useAuth } from '../context/AuthContext';
 import { resumeApi } from '../services/resumeApi';
 import { storageService } from '../utils/storage/storageService';
@@ -29,25 +30,43 @@ import { analyzeSkillGaps } from '../utils/skillGapAnalyzer';
 import { achievementService } from '../utils/achievementService';
 import { extractTextFromFile, analyzeResumeATS } from '../utils/resumeParser';
 import { resumeTailorEngine } from '../utils/resumeTailorEngine';
+import { MOCK_ROLES } from '../data/mockData';
+
+function getDefaultJdForRole(role = '') {
+  const r = role.toLowerCase();
+  if (r.includes('frontend')) {
+    return 'Seeking a Frontend Developer with strong React, JavaScript, TypeScript, HTML/CSS, Tailwind, and responsive UI experience.';
+  }
+  if (r.includes('backend')) {
+    return 'Seeking a Backend Engineer with strong Python or Node.js, REST APIs, SQL, Docker, database performance, and scalable architecture.';
+  }
+  if (r.includes('full stack') || r.includes('fullstack')) {
+    return 'Seeking a Full Stack Web Developer with strong React, Node.js, Python, SQL/NoSQL databases, RESTful APIs, and cloud deployment experience.';
+  }
+  if (r.includes('data scientist')) {
+    return 'Seeking a Data Scientist with strong Python, SQL, Pandas, NumPy, Statistics, A/B Testing, and Machine Learning experience.';
+  }
+  if (r.includes('devops') || r.includes('cloud')) {
+    return 'Seeking a DevOps & Cloud Engineer with strong Linux, Docker, Kubernetes, CI/CD, Terraform, and AWS experience.';
+  }
+  if (r.includes('software engineer')) {
+    return 'Seeking a Software Engineer with strong Python or Java, Data Structures & Algorithms, SQL, System Design, REST APIs, and Git experience.';
+  }
+  if (r.includes('ai engineer')) {
+    return 'Seeking an AI Engineer with strong Python, PyTorch, LLM, RAG, Transformers, FastAPI, and Docker experience.';
+  }
+  return 'Seeking a Machine Learning Engineer with strong Python, PyTorch, Docker containerization, data pipelines, and production model deployment experience.';
+}
 
 export default function ATSScannerPage() {
-  const { user, addXP } = useAuth();
+  const { user, addXP, updateTargetRole } = useAuth();
 
   const [uploadedFile, setUploadedFile] = useState(null);
   const [fileName, setFileName] = useState('');
-  const [jobDescription, setJobDescription] = useState(() => {
-    const role = user?.targetRole || 'Machine Learning Engineer';
-    if (role.toLowerCase().includes('frontend')) {
-      return 'Seeking a Frontend Developer with strong React, JavaScript, TypeScript, HTML/CSS, Tailwind, and responsive UI experience.';
-    }
-    if (role.toLowerCase().includes('backend')) {
-      return 'Seeking a Backend Developer with strong Python or Node.js, REST APIs, SQL, Docker, database performance, and scalable architecture.';
-    }
-    if (role.toLowerCase().includes('full stack') || role.toLowerCase().includes('fullstack')) {
-      return 'Seeking a Full Stack Developer with strong React, Node.js, Python, SQL/NoSQL databases, RESTful APIs, and cloud deployment experience.';
-    }
-    return 'Seeking a Machine Learning Engineer with strong Python, PyTorch, Docker containerization, data pipelines, and production model deployment experience.';
-  });
+  const [jobDescription, setJobDescription] = useState(() => getDefaultJdForRole(user?.targetRole || 'Machine Learning Engineer'));
+  const [isCustomJd, setIsCustomJd] = useState(false);
+  const [recalcNotice, setRecalcNotice] = useState(null);
+  const [isRecalculating, setIsRecalculating] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState(0);
   const [scanStage, setScanStage] = useState('Ingesting document...');
@@ -75,8 +94,8 @@ export default function ATSScannerPage() {
   useEffect(() => {
     const fetchLatest = async () => {
       try {
-        const latest = await resumeApi.getLatestAnalysis(user?.id || 'user-001');
-        if (latest && latest.ats_score) {
+        const latest = await resumeApi.getLatestAnalysis(user?.id);
+        if (latest && latest.ats_score !== undefined && latest.ats_score !== null) {
           setResults(latest);
           if (latest.filename) {
             setFileName(latest.filename);
@@ -88,6 +107,87 @@ export default function ATSScannerPage() {
     };
     fetchLatest();
   }, [user?.id]);
+
+  // Automatically recalculate ATS score whenever targetRole changes after a scan
+  useEffect(() => {
+    const activeRole = (user?.targetRole || '').trim();
+    if (!activeRole || !results) return;
+    const resultRole = (results.target_role || results.targetRole || '').trim();
+    if (resultRole.toLowerCase() === activeRole.toLowerCase()) return;
+
+    let cancelled = false;
+    setIsRecalculating(true);
+    setErrorMessage(null);
+
+    if (!isCustomJd) {
+      setJobDescription(getDefaultJdForRole(activeRole));
+    }
+
+    resumeApi.recalculateForRole(activeRole, results.id || null)
+      .then((recalculated) => {
+        if (cancelled || !recalculated) return;
+        const prevScore = recalculated.previous_ats_score ?? (results.ats_score ?? results.overallScore ?? 0);
+        const delta = recalculated.score_delta ?? ((recalculated.ats_score ?? 0) - prevScore);
+        setResults(recalculated);
+        storageService.setATSResult(recalculated, user?.id);
+        setRecalcNotice(
+          `Auto-recalculated for ${recalculated.target_role}: ${prevScore} → ${recalculated.ats_score} (${delta >= 0 ? '+' : ''}${delta})` +
+          (isCustomJd ? ' • Previous custom JD paused.' : '')
+        );
+        if (isCustomJd) {
+          setIsCustomJd(false);
+          setJobDescription(getDefaultJdForRole(activeRole));
+        }
+      })
+      .catch((err) => {
+        if (import.meta.env.DEV) console.debug('[ATSScanner] Auto-recalculate failed:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setIsRecalculating(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [user?.targetRole]);
+
+  // Also listen for direct cross-component target-role updates
+  useEffect(() => {
+    const onRoleUpdated = (e) => {
+      const updatedAts = e?.detail?.atsResult;
+      if (updatedAts && updatedAts.ats_score !== undefined && updatedAts.ats_score !== null) {
+        const prevScore = updatedAts.previous_ats_score;
+        const delta = updatedAts.score_delta;
+        setResults(updatedAts);
+        if (prevScore !== undefined && delta !== undefined) {
+          setRecalcNotice(
+            `Auto-recalculated for ${updatedAts.target_role}: ${prevScore} → ${updatedAts.ats_score} (${delta >= 0 ? '+' : ''}${delta})`
+          );
+        }
+      }
+    };
+    window.addEventListener('career:target-role-updated', onRoleUpdated);
+    return () => window.removeEventListener('career:target-role-updated', onRoleUpdated);
+  }, []);
+
+  const handleInlineRoleChange = async (newRole) => {
+    if (!newRole) return;
+    setIsRecalculating(true);
+    setErrorMessage(null);
+    setIsCustomJd(false);
+    setJobDescription(getDefaultJdForRole(newRole));
+    try {
+      const updated = await updateTargetRole(newRole);
+      if (updated) {
+        setResults(updated);
+        const prev = updated.previous_ats_score ?? overallScore;
+        const delta = updated.score_delta ?? (updated.ats_score - prev);
+        setRecalcNotice(`Auto-recalculated for ${updated.target_role}: ${prev} → ${updated.ats_score} (${delta >= 0 ? '+' : ''}${delta})`);
+      }
+    } catch (err) {
+      setErrorMessage(err.message || 'Could not recalculate ATS score for selected role.');
+    } finally {
+      setIsRecalculating(false);
+    }
+  };
 
   const [isDragging, setIsDragging] = useState(false);
 
@@ -176,18 +276,30 @@ export default function ATSScannerPage() {
           });
         }
       } catch (backendErr) {
-        if (import.meta.env.DEV) console.debug('[ATSScanner] Backend offline or returned error, utilizing local parser fallback:', backendErr);
-        // Resilient fallback using client-side engine (preserving exact scoring algorithm)
+        // Only fall back to local heuristic parser on network/offline errors — never hide real 400 validation errors
+        const isNetwork = backendErr instanceof TypeError || /failed to fetch|network/i.test(String(backendErr?.message || ''));
+        if (!isNetwork) {
+          throw backendErr;
+        }
+        if (import.meta.env.DEV) console.debug('[ATSScanner] Backend offline, utilizing local parser fallback:', backendErr);
         const rawText = inputMode === 'file' && uploadedFile ? await extractTextFromFile(uploadedFile) : textToAnalyze;
         if (!rawText) {
           throw new Error('Unable to extract text from the uploaded file. Please switch to the "Paste Text" tab.');
         }
-        analysisResult = analyzeResumeATS({
-          resumeText: rawText,
-          fileName: fileName || (inputMode === 'text' ? 'pasted_resume.txt' : 'resume_diagnostic.txt'),
-          targetRole,
-          jobDescription
-        });
+        analysisResult = {
+          ...analyzeResumeATS({
+            resumeText: rawText,
+            fileName: fileName || (inputMode === 'text' ? 'pasted_resume.txt' : 'resume_diagnostic.txt'),
+            targetRole,
+            jobDescription
+          }),
+          generation_source: 'local_knowledge_base',
+          used_external_api: false,
+          is_local_fallback: true,
+          provider_name: 'local-browser-heuristic',
+          provider_label: 'Local Browser Heuristic Fallback (Offline)',
+          generation_notice: 'Backend unavailable — estimated locally in browser using local heuristic rules (no external API key used).'
+        };
         storageService.setATSResult(analysisResult);
       }
 
@@ -376,15 +488,34 @@ export default function ATSScannerPage() {
 
         {/* Right: Target Job Description (7 Cols) */}
         <GlassCard className="lg:col-span-7 p-6 space-y-4 border-[#E5E0D5] bg-[#FFFDF9] flex flex-col justify-between shadow-xs">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between border-b border-[#E5E0D5] pb-3">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E0D5] pb-3">
               <h3 className="text-xs font-bold text-[#1F1B16] uppercase tracking-wider font-mono">2. Curricular Target & Context</h3>
-              <span className="text-xs text-[#70685E]">Target Role: <strong className="text-[#1A365D]">{user?.targetRole || 'Machine Learning Engineer'}</strong></span>
+              <div className="flex items-center gap-2">
+                <label htmlFor="atsTargetRoleSelect" className="text-xs text-[#70685E]">Target Role:</label>
+                <select
+                  id="atsTargetRoleSelect"
+                  value={user?.targetRole || 'Machine Learning Engineer'}
+                  onChange={(e) => handleInlineRoleChange(e.target.value)}
+                  disabled={isRecalculating}
+                  className="px-2.5 py-1 rounded-md border border-[#BAC7D5] bg-[#EAEFF5] text-[#1A365D] text-xs font-semibold focus:outline-none focus:border-[#1A365D] cursor-pointer"
+                >
+                  {MOCK_ROLES.map((r) => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                  {user?.targetRole && !MOCK_ROLES.includes(user.targetRole) && (
+                    <option value={user.targetRole}>{user.targetRole}</option>
+                  )}
+                </select>
+              </div>
             </div>
             <textarea
               rows={5}
               value={jobDescription}
-              onChange={(e) => setJobDescription(e.target.value)}
+              onChange={(e) => {
+                setJobDescription(e.target.value);
+                setIsCustomJd(true);
+              }}
               placeholder="Paste target role job description or optional keywords..."
               className="w-full p-3.5 rounded-md bg-[#FAF8F3] border border-[#E5E0D5] text-xs text-[#1F1B16] placeholder-[#70685E]/50 focus:outline-none focus:border-[#1A365D] transition-colors resize-none leading-relaxed font-serif"
             />
@@ -547,6 +678,31 @@ export default function ATSScannerPage() {
       {results && !isScanning && (
         <div className="space-y-6 animate-fadeIn">
           
+          {/* Auto-recalculation notice */}
+          {(recalcNotice || isRecalculating) && (
+            <div className="p-3.5 rounded-lg bg-[#EAEFF5] border border-[#BAC7D5] text-[#1A365D] text-xs flex items-center gap-2.5">
+              {isRecalculating ? (
+                <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-[#235E3B] shrink-0" />
+              )}
+              <span className="font-medium">
+                {isRecalculating ? `Recalculating ATS score for ${user?.targetRole}...` : recalcNotice}
+              </span>
+            </div>
+          )}
+
+          {/* Explicit AI API Key vs Local Grounded / Knowledge Base disclosure */}
+          <GenerationSourceBadge
+            variant="banner"
+            usedExternalApi={results?.used_external_api}
+            isLocalFallback={results?.is_local_fallback}
+            generationSource={results?.generation_source}
+            providerName={results?.provider_name}
+            providerLabel={results?.provider_label}
+            generationNotice={results?.generation_notice}
+          />
+
           {/* Main Score Hero Card */}
           <GlassCard className="p-8 border-[#E5E0D5] bg-[#FFFDF9] shadow-xs">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-6">
@@ -707,9 +863,17 @@ export default function ATSScannerPage() {
             </GlassCard>
           </div>
 
-          {/* ========================================================================= */}
-          {/* AUTONOMOUS CURRICULUM VITAE RE-ENGINEERING AGENT (XYZ FORMULA)            */}
-          {/* ========================================================================= */}
+          {/* Resume Tailor Provenance Notice */}
+          <GenerationSourceBadge
+            variant="banner"
+            usedExternalApi={false}
+            isLocalFallback={true}
+            generationSource="local_knowledge_base"
+            providerLabel="Local Resume Tailor Engine"
+            generationNotice="Bullet optimization suggestions are generated locally using template rules and skill-gap heuristics (no external LLM API key used)."
+          />
+
+          {/* Autonomous Tailoring Card */}
           <GlassCard className="p-6 sm:p-8 border-[#1A365D] bg-[#FFFDF9] shadow-xs space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#E5E0D5] pb-4">
               <div className="flex items-center gap-3">
