@@ -10,9 +10,12 @@ import os
 import json
 import time
 import random
+import logging
 import urllib.request
 import urllib.error
 from typing import Dict, Any, List, Optional
+
+logger = logging.getLogger(__name__)
 
 from .multilingual_feedback_service import multilingual_feedback_service
 from ..languages import normalize_feedback_language, is_supported_feedback_language
@@ -76,8 +79,13 @@ class GeminiLLMService:
                 "parts": [{"text": system_instruction}]
             }
 
-        candidate_models = ["gemini-3-flash-preview", "gemini-flash-latest", self.model, "gemini-2.5-flash", "gemini-3.8-flash"]
-        dedup_models = list(dict.fromkeys(candidate_models))
+        candidate_models = ["gemini-flash-latest", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-2.0-flash", self.model]
+        dedup_models = [m for m in dict.fromkeys(candidate_models) if m and str(m).strip()]
+
+        payload["generationConfig"]["maxOutputTokens"] = max(
+            int(payload["generationConfig"].get("maxOutputTokens") or 2048),
+            4096,
+        )
 
         for model_name in dedup_models:
             endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={self.api_key}"
@@ -90,7 +98,7 @@ class GeminiLLMService:
                     method="POST"
                 )
 
-                with urllib.request.urlopen(req, timeout=14) as response:
+                with urllib.request.urlopen(req, timeout=20) as response:
                     if response.status == 200:
                         resp_json = json.loads(response.read().decode("utf-8"))
                         candidates = resp_json.get("candidates", [])
@@ -100,12 +108,10 @@ class GeminiLLMService:
                                 self.model = model_name  # Pin successful model
                                 return parts[0]["text"]
             except urllib.error.HTTPError as http_err:
-                if os.getenv("DEBUG_GEMINI"):
-                    print(f"[GeminiLLMService] Gemini HTTP error {http_err.code} on {model_name}")
+                logger.warning("GeminiLLMService HTTP %s on model %s", http_err.code, model_name)
                 continue  # Try next candidate model
             except Exception as exc:
-                if os.getenv("DEBUG_GEMINI"):
-                    print(f"[GeminiLLMService] Gemini call failed on {model_name}: {exc}")
+                logger.warning("GeminiLLMService call failed on model %s: %s", model_name, type(exc).__name__)
                 continue
 
         return None

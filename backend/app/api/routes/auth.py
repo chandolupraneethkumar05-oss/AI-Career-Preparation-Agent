@@ -455,10 +455,11 @@ def forgot_password(
                     frontend_origin=frontend_origin,
                 )
                 delivered_via = "smtp"
-            except EmailDeliveryError:
+            except EmailDeliveryError as exc:
                 # Fail safely without leaking token or account existence:
-                # invalidate the undelivered token and return the same generic response.
-                logger.warning("Password reset SMTP delivery failed for reset_id=%s", reset_record.id)
+                # invalidate the undelivered token and record detailed reason in server logs.
+                logger.error("Password reset SMTP delivery failed for reset_id=%s: %s", reset_record.id, exc)
+                delivered_via = "smtp_failed"
                 try:
                     reset_record.used = True
                     db.commit()

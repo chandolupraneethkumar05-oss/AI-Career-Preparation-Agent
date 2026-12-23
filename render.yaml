@@ -26,12 +26,20 @@ services:
         sync: false
       - key: OPENAI_API_KEY
         sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
       - key: GEMINI_API_KEY
         sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3-flash-preview
       - key: NVIDIA_API_KEY
         sync: false
+      - key: NVIDIA_MODEL
+        value: meta/llama-3.3-70b-instruct
       - key: GROQ_API_KEY
         sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
       - key: EMAIL_PROVIDER
         value: smtp
       - key: EMAIL_FROM
@@ -64,7 +72,15 @@ services:
         sync: false
       - key: INTERVIEW_REVERSE_MOCK_API_KEY
         sync: false
+      - key: INTERVIEW_TECH_FOCUS_API_KEY
+        sync: false
       - key: SKILL_GAP_API_KEY
+        sync: false
+      - key: SKILL_PRIMER_API_KEY
         sync: false
       - key: RESUME_ATS_API_KEY
         sync: false
+      - key: GITHUB_AGENT_API_KEY
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY
+        generateValue: true

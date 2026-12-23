@@ -14,8 +14,23 @@ import re
 import json
 import time
 import random
+import logging
 from abc import ABC, abstractmethod
 from typing import Dict, Any, List, Optional
+
+logger = logging.getLogger(__name__)
+
+
+def _is_configured_api_key(key: Optional[str]) -> bool:
+    """Returns True only for non-empty, non-placeholder API keys."""
+    if not key:
+        return False
+    clean = str(key).strip()
+    if len(clean) < 10:
+        return False
+    lowered = clean.lower()
+    placeholder_markers = ("your_", "placeholder", "changeme", "replace-me", "replace_me", "_here")
+    return not any(marker in lowered for marker in placeholder_markers)
 
 from .multilingual_feedback_service import multilingual_feedback_service
 from ..languages import normalize_feedback_language, is_supported_feedback_language, get_language_display_name
@@ -1817,15 +1832,16 @@ class OpenAICompatibleLLMService(BaseLLMService):
 
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None, base_url: Optional[str] = None):
         self._fallback = LocalGroundedLLMService()
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
+        raw_key = api_key or os.getenv("OPENAI_API_KEY")
+        self.api_key = raw_key.strip() if _is_configured_api_key(raw_key) else None
         self.base_url = base_url
         if self.api_key:
             if self.api_key.startswith("xai-"):
                 self.base_url = self.base_url or "https://api.x.ai/v1"
                 self.model = model or "grok-2-latest"
             elif self.api_key.startswith("hf_"):
-                self.base_url = self.base_url or "https://api-inference.huggingface.co/v1"
-                self.model = model or "meta-llama/Llama-3.3-70B-Instruct"
+                self.base_url = self.base_url or "https://router.huggingface.co/hf-inference/v1"
+                self.model = model or "Qwen/Qwen2.5-72B-Instruct"
             else:
                 self.model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
         else:
@@ -1833,7 +1849,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
 
     def _get_client(self):
         from openai import OpenAI
-        kwargs = {"api_key": self.api_key}
+        kwargs = {"api_key": self.api_key, "timeout": 15.0, "max_retries": 0}
         if self.base_url:
             kwargs["base_url"] = self.base_url
         return OpenAI(**kwargs)
@@ -1842,7 +1858,6 @@ class OpenAICompatibleLLMService(BaseLLMService):
         if not self.api_key:
             return self._fallback.generate(prompt, system_instruction, temperature)
         try:
-            from openai import OpenAI
             client = self._get_client()
             resp = client.chat.completions.create(
                 model=self.model,
@@ -1853,7 +1868,8 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 temperature=temperature
             )
             return resp.choices[0].message.content or ""
-        except Exception:
+        except Exception as exc:
+            logger.warning("OpenAICompatibleLLMService (%s) generate failed: %s", self.model, type(exc).__name__)
             return self._fallback.generate(prompt, system_instruction, temperature)
 
     def generate_grounded_response(
@@ -2375,12 +2391,11 @@ class CascadingLLMService(BaseLLMService):
                 else:
                     res = s.generate(prompt, system_instruction, temperature)
                     label = self._service_label(s)
-                if res and len(res.strip()) > 15 and not res.startswith("Local Grounded Engine"):
+                if res and len(res.strip()) > 2 and not res.startswith("Local Grounded Engine"):
                     self.last_provider_used = label
                     return res, label
             except Exception as e:
-                import logging
-                logging.getLogger(__name__).warning(f"CascadingLLM: {type(s).__name__} generate failed: {e}")
+                logger.warning("CascadingLLM: %s generate failed: %s", type(s).__name__, e)
         last = self._all_services()[-1]
         label = self._service_label(last)
         self.last_provider_used = label
@@ -2390,16 +2405,26 @@ class CascadingLLMService(BaseLLMService):
         text, _ = self.generate_with_meta(prompt, system_instruction, temperature)
         return text
 
-    def generate_grounded_response(self, prompt: str, context: Optional[str] = None, system_instruction: Optional[str] = None) -> Dict[str, Any]:
+    def generate_grounded_response(
+        self,
+        query: str,
+        user_context: Dict[str, Any],
+        retrieved_chunks: List[Dict[str, Any]],
+        language: str = "en"
+    ) -> Dict[str, Any]:
         for s in self._all_services():
             try:
-                res = s.generate_grounded_response(prompt, context, system_instruction)
-                if res and isinstance(res, dict) and res.get("response"):
+                res = s.generate_grounded_response(query, user_context, retrieved_chunks, language)
+                if (
+                    res
+                    and isinstance(res, dict)
+                    and res.get("answer")
+                    and res.get("model_provider") != "local-grounded-engine"
+                ):
                     return res
             except Exception as e:
-                import logging
-                logging.getLogger(__name__).warning(f"CascadingLLM: {type(s).__name__} generate_grounded_response failed: {e}")
-        return self._all_services()[-1].generate_grounded_response(prompt, context, system_instruction)
+                logger.warning("CascadingLLM: %s generate_grounded_response failed: %s", type(s).__name__, e)
+        return self._all_services()[-1].generate_grounded_response(query, user_context, retrieved_chunks, language)
 
     def generate_interview_question(self, *args, **kwargs) -> Dict[str, Any]:
         for s in self._all_services():
@@ -2480,7 +2505,7 @@ def get_question_generator_llm_service() -> BaseLLMService:
     generators: List[BaseLLMService] = []
 
     # 1. Groq Cloud LPU (ultra-fast question synthesis and dynamic adaptive follow-ups)
-    if os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_FALLBACK"):
+    if _is_configured_api_key(os.getenv("GROQ_API_KEY")) or _is_configured_api_key(os.getenv("GROQ_API_KEY_FALLBACK")):
         try:
             from .groq_service import GroqLLMService
             generators.append(GroqLLMService())
@@ -2488,25 +2513,25 @@ def get_question_generator_llm_service() -> BaseLLMService:
             pass
 
     # 2. Google Gemini (nuanced multi-turn syllabus grounding)
-    if os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
+    if _is_configured_api_key(os.getenv("GEMINI_API_KEY")) or _is_configured_api_key(os.getenv("GOOGLE_API_KEY")):
         try:
             from .gemini_service import GeminiLLMService
             generators.append(GeminiLLMService())
         except Exception:
             pass
 
-    # 3. OpenAI (gpt-4o-mini / gpt-4o)
-    if os.getenv("OPENAI_API_KEY"):
-        try:
-            generators.append(OpenAICompatibleLLMService())
-        except Exception:
-            pass
-
-    # 4. NVIDIA NIM (Llama-3.3-70b-instruct)
-    if os.getenv("NVIDIA_API_KEY"):
+    # 3. NVIDIA NIM (Llama-3.3-70b-instruct)
+    if _is_configured_api_key(os.getenv("NVIDIA_API_KEY")):
         try:
             from .nvidia_service import NvidiaLLMService
             generators.append(NvidiaLLMService())
+        except Exception:
+            pass
+
+    # 4. OpenAI (gpt-4o-mini / gpt-4o)
+    if _is_configured_api_key(os.getenv("OPENAI_API_KEY")):
+        try:
+            generators.append(OpenAICompatibleLLMService())
         except Exception:
             pass
 
@@ -2526,34 +2551,34 @@ def get_evaluator_llm_service() -> BaseLLMService:
     """
     evaluators: List[BaseLLMService] = []
     
-    # 1. OpenAI (exceptional for nuanced, multi-paragraph, constructive feedback)
-    if os.getenv("OPENAI_API_KEY"):
-        try:
-            evaluators.append(OpenAICompatibleLLMService())
-        except Exception:
-            pass
-
-    # 2. NVIDIA NIM (Llama-3.3-70b-instruct calibrated hiring committee)
-    if os.getenv("NVIDIA_API_KEY"):
+    # 1. NVIDIA NIM (Llama-3.3-70b-instruct calibrated hiring committee)
+    if _is_configured_api_key(os.getenv("NVIDIA_API_KEY")):
         try:
             from .nvidia_service import NvidiaLLMService
             evaluators.append(NvidiaLLMService())
         except Exception:
             pass
 
-    # 3. Google Gemini (fast, multi-axis rubric scoring)
-    if os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
+    # 2. Google Gemini (fast, multi-axis rubric scoring)
+    if _is_configured_api_key(os.getenv("GEMINI_API_KEY")) or _is_configured_api_key(os.getenv("GOOGLE_API_KEY")):
         try:
             from .gemini_service import GeminiLLMService
             evaluators.append(GeminiLLMService())
         except Exception:
             pass
 
-    # 4. Groq Cloud (ultra-fast LPU evaluation)
-    if os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_FALLBACK"):
+    # 3. Groq Cloud (ultra-fast LPU evaluation)
+    if _is_configured_api_key(os.getenv("GROQ_API_KEY")) or _is_configured_api_key(os.getenv("GROQ_API_KEY_FALLBACK")):
         try:
             from .groq_service import GroqLLMService
             evaluators.append(GroqLLMService())
+        except Exception:
+            pass
+
+    # 4. OpenAI (gpt-4o-mini / gpt-4o)
+    if _is_configured_api_key(os.getenv("OPENAI_API_KEY")):
+        try:
+            evaluators.append(OpenAICompatibleLLMService())
         except Exception:
             pass
 
@@ -2708,33 +2733,33 @@ def get_resume_llm_service() -> BaseLLMService:
     analyzers: List[BaseLLMService] = []
     
     dedicated_key = os.getenv("RESUME_ATS_API_KEY") or os.getenv("ATS_SCORE_API_KEY")
-    if dedicated_key and dedicated_key.strip():
+    if _is_configured_api_key(dedicated_key):
         analyzers.append(create_service_for_key(dedicated_key))
 
-    if os.getenv("OPENAI_API_KEY"):
-        try:
-            analyzers.append(OpenAICompatibleLLMService())
-        except Exception:
-            pass
-
-    if os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
+    if _is_configured_api_key(os.getenv("GEMINI_API_KEY")) or _is_configured_api_key(os.getenv("GOOGLE_API_KEY")):
         try:
             from .gemini_service import GeminiLLMService
             analyzers.append(GeminiLLMService())
         except Exception:
             pass
 
-    if os.getenv("NVIDIA_API_KEY"):
+    if _is_configured_api_key(os.getenv("GROQ_API_KEY")) or _is_configured_api_key(os.getenv("GROQ_API_KEY_FALLBACK")):
+        try:
+            from .groq_service import GroqLLMService
+            analyzers.append(GroqLLMService())
+        except Exception:
+            pass
+
+    if _is_configured_api_key(os.getenv("NVIDIA_API_KEY")):
         try:
             from .nvidia_service import NvidiaLLMService
             analyzers.append(NvidiaLLMService())
         except Exception:
             pass
 
-    if os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_FALLBACK"):
+    if _is_configured_api_key(os.getenv("OPENAI_API_KEY")):
         try:
-            from .groq_service import GroqLLMService
-            analyzers.append(GroqLLMService())
+            analyzers.append(OpenAICompatibleLLMService())
         except Exception:
             pass
 
@@ -2749,38 +2774,38 @@ def get_github_agent_llm_service() -> BaseLLMService:
     """
     Dedicated GitHub Project Review & Implementation Interview Question Agent Service:
     Configured via GITHUB_AGENT_API_KEY.
-    Cascades: Dedicated Key -> OpenAI -> Gemini -> NVIDIA NIM -> Groq -> Local Grounded.
+    Cascades: Dedicated Key -> Gemini -> Groq -> NVIDIA NIM -> OpenAI -> Local Grounded.
     """
     agents: List[BaseLLMService] = []
 
     dedicated_key = os.getenv("GITHUB_AGENT_API_KEY")
-    if dedicated_key and dedicated_key.strip():
+    if _is_configured_api_key(dedicated_key):
         agents.append(create_service_for_key(dedicated_key))
 
-    if os.getenv("OPENAI_API_KEY"):
-        try:
-            agents.append(OpenAICompatibleLLMService())
-        except Exception:
-            pass
-
-    if os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
+    if _is_configured_api_key(os.getenv("GEMINI_API_KEY")) or _is_configured_api_key(os.getenv("GOOGLE_API_KEY")):
         try:
             from .gemini_service import GeminiLLMService
             agents.append(GeminiLLMService())
         except Exception:
             pass
 
-    if os.getenv("NVIDIA_API_KEY"):
+    if _is_configured_api_key(os.getenv("GROQ_API_KEY")) or _is_configured_api_key(os.getenv("GROQ_API_KEY_FALLBACK")):
+        try:
+            from .groq_service import GroqLLMService
+            agents.append(GroqLLMService())
+        except Exception:
+            pass
+
+    if _is_configured_api_key(os.getenv("NVIDIA_API_KEY")):
         try:
             from .nvidia_service import NvidiaLLMService
             agents.append(NvidiaLLMService())
         except Exception:
             pass
 
-    if os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_FALLBACK"):
+    if _is_configured_api_key(os.getenv("OPENAI_API_KEY")):
         try:
-            from .groq_service import GroqLLMService
-            agents.append(GroqLLMService())
+            agents.append(OpenAICompatibleLLMService())
         except Exception:
             pass
 
@@ -2795,28 +2820,40 @@ def get_github_agent_llm_service() -> BaseLLMService:
 def get_general_llm_service() -> BaseLLMService:
     """
     Dedicated General Tasks Service (RAG Knowledge, Quick Answers, Daily Challenges):
-    Primary: Google AI Studio / Gemini (gemini-1.5-flash / gemini-2.0-flash)
-    Fallback: Groq -> OpenAI -> Local Grounded
+    Cascades: Gemini -> Groq -> NVIDIA NIM -> OpenAI -> Local Grounded.
     """
+    services: List[BaseLLMService] = []
     provider = os.getenv("GENERAL_LLM_PROVIDER", "").lower()
+
     if provider in ["gemini", "google"] or not provider:
-        if os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
+        if _is_configured_api_key(os.getenv("GEMINI_API_KEY")) or _is_configured_api_key(os.getenv("GOOGLE_API_KEY")):
             try:
                 from .gemini_service import GeminiLLMService
-                return GeminiLLMService()
+                services.append(GeminiLLMService())
             except Exception:
                 pass
-    if os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_FALLBACK"):
+    if _is_configured_api_key(os.getenv("GROQ_API_KEY")) or _is_configured_api_key(os.getenv("GROQ_API_KEY_FALLBACK")):
         try:
             from .groq_service import GroqLLMService
-            return GroqLLMService()
+            services.append(GroqLLMService())
         except Exception:
             pass
-    if os.getenv("OPENAI_API_KEY"):
+    if _is_configured_api_key(os.getenv("NVIDIA_API_KEY")):
         try:
-            return OpenAICompatibleLLMService()
+            from .nvidia_service import NvidiaLLMService
+            services.append(NvidiaLLMService())
         except Exception:
             pass
+    if _is_configured_api_key(os.getenv("OPENAI_API_KEY")):
+        try:
+            services.append(OpenAICompatibleLLMService())
+        except Exception:
+            pass
+
+    if len(services) == 1:
+        return services[0]
+    if len(services) > 1:
+        return CascadingLLMService(services[0], services[1:] + [LocalGroundedLLMService()])
     return LocalGroundedLLMService()
 
 

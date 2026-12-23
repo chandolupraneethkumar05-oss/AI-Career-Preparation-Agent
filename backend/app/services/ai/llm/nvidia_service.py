@@ -12,9 +12,12 @@ import os
 import json
 import time
 import re
+import logging
 import urllib.request
 import urllib.error
 from typing import Dict, Any, List, Optional
+
+logger = logging.getLogger(__name__)
 
 from .multilingual_feedback_service import multilingual_feedback_service
 from ..languages import normalize_feedback_language, is_supported_feedback_language
@@ -33,27 +36,13 @@ class NvidiaLLMService:
         model: Optional[str] = None
     ):
         self.api_key = api_key or os.getenv("NVIDIA_API_KEY")
-        self.model = model or os.getenv("NVIDIA_MODEL", "nvidia/llama-3.1-nemotron-70b-instruct")
+        self.model = model or os.getenv("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct")
         self._fallback_instance = None
 
     @property
     def _fallback(self):
-        """Lazy fallback cascade: Groq -> Gemini -> Local Grounded."""
+        """Local grounded fallback when NVIDIA NIM fails (cross-provider cascade is handled by CascadingLLMService)."""
         if self._fallback_instance is None:
-            if os.getenv("GROQ_API_KEY"):
-                try:
-                    from .groq_service import GroqLLMService
-                    self._fallback_instance = GroqLLMService()
-                    return self._fallback_instance
-                except Exception:
-                    pass
-            if os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
-                try:
-                    from .gemini_service import GeminiLLMService
-                    self._fallback_instance = GeminiLLMService()
-                    return self._fallback_instance
-                except Exception:
-                    pass
             from .llm_service import LocalGroundedLLMService
             self._fallback_instance = LocalGroundedLLMService()
         return self._fallback_instance
@@ -93,44 +82,48 @@ class NvidiaLLMService:
             messages.append({"role": "system", "content": system_instruction})
         messages.append({"role": "user", "content": prompt})
 
-        payload: Dict[str, Any] = {
-            "model": self.model,
-            "messages": messages,
-            "temperature": temperature,
-            "top_p": 0.7,
-            "max_tokens": 2048,
-            "stream": False
-        }
-        if json_mode:
-            payload["response_format"] = {"type": "json_object"}
+        candidate_models = [
+            self.model,
+            "meta/llama-3.3-70b-instruct",
+            "meta/llama-3.1-70b-instruct",
+            "nvidia/llama-3.3-nemotron-super-49b-v1",
+        ]
+        dedup_models = [m for m in dict.fromkeys(candidate_models) if m and str(m).strip()]
 
-        try:
-            req_data = json.dumps(payload).encode("utf-8")
-            req = urllib.request.Request(
-                url,
-                data=req_data,
-                headers=headers,
-                method="POST"
-            )
+        for model_name in dedup_models:
+            payload: Dict[str, Any] = {
+                "model": model_name,
+                "messages": messages,
+                "temperature": temperature,
+                "top_p": 0.7,
+                "max_tokens": 2048,
+                "stream": False
+            }
+            if json_mode:
+                payload["response_format"] = {"type": "json_object"}
 
-            with urllib.request.urlopen(req, timeout=18) as response:
-                if response.status == 200:
-                    resp_json = json.loads(response.read().decode("utf-8"))
-                    choices = resp_json.get("choices", [])
-                    if choices and "message" in choices[0]:
-                        return choices[0]["message"].get("content")
-        except urllib.error.HTTPError as http_err:
-            if os.getenv("DEBUG_NVIDIA"):
-                try:
-                    err_body = http_err.read().decode("utf-8")
-                    print(f"[NvidiaLLMService] HTTP error {http_err.code}: {err_body}")
-                except Exception:
-                    print(f"[NvidiaLLMService] HTTP error {http_err.code}")
-            return None
-        except Exception as exc:
-            if os.getenv("DEBUG_NVIDIA"):
-                print(f"[NvidiaLLMService] Request failed: {exc}")
-            return None
+            try:
+                req_data = json.dumps(payload).encode("utf-8")
+                req = urllib.request.Request(
+                    url,
+                    data=req_data,
+                    headers=headers,
+                    method="POST"
+                )
+
+                with urllib.request.urlopen(req, timeout=18) as response:
+                    if response.status == 200:
+                        resp_json = json.loads(response.read().decode("utf-8"))
+                        choices = resp_json.get("choices", [])
+                        if choices and "message" in choices[0]:
+                            self.model = model_name
+                            return choices[0]["message"].get("content")
+            except urllib.error.HTTPError as http_err:
+                logger.warning("NvidiaLLMService HTTP %s on model %s", http_err.code, model_name)
+                continue
+            except Exception as exc:
+                logger.warning("NvidiaLLMService request failed on model %s: %s", model_name, type(exc).__name__)
+                continue
 
         return None
 

@@ -101,8 +101,8 @@ describe('Theme System & Postman Palette Suite', () => {
   it('renders top-right profile button and opens Postman-style menu in AppLayout', () => {
     const candidate = {
       id: 'cand-1',
-      name: 'Praneeth Kumar',
-      email: 'praneeth@example.com',
+      name: 'Alex Rivera',
+      email: 'alex.rivera@example.com',
       targetRole: 'Senior ML Engineer'
     };
     storageService.saveCurrentUser(candidate);
@@ -128,9 +128,9 @@ describe('Theme System & Postman Palette Suite', () => {
     });
 
     // Check that user info is displayed in both sidebar and header profile menu
-    const nameElements = screen.getAllByText('Praneeth Kumar');
+    const nameElements = screen.getAllByText('Alex Rivera');
     expect(nameElements.length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText('praneeth@example.com')).toBeInTheDocument();
+    expect(screen.getByText('alex.rivera@example.com')).toBeInTheDocument();
     expect(screen.getAllByText('Senior ML Engineer').length).toBeGreaterThanOrEqual(2);
 
     // Check theme switcher options inside dropdown

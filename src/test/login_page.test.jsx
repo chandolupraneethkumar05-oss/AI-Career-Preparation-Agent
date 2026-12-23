@@ -25,7 +25,7 @@ describe('LoginPage Form Component', () => {
     );
 
     // Form inputs
-    expect(screen.getByPlaceholderText('praneeth@example.com')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('••••••••••••')).toBeInTheDocument();
 
     // Submit button
@@ -44,7 +44,7 @@ describe('LoginPage Form Component', () => {
       </AuthProvider>
     );
 
-    const emailInput = screen.getByPlaceholderText('praneeth@example.com');
+    const emailInput = screen.getByPlaceholderText('you@example.com');
     const passwordInput = screen.getByPlaceholderText('••••••••••••');
 
     fireEvent.change(emailInput, { target: { value: 'candidate@test.com' } });

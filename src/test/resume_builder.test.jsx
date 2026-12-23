@@ -604,9 +604,9 @@ describe('Resume Builder - Multi-Page Rendering & PDF Print Styles', () => {
 
     const typedContent = {
       personal_info: {
-        full_name: 'Praneeth Kumar',
+        full_name: 'Alex Rivera',
         target_role: 'Full Stack Developer',
-        email: 'praneeth@example.com',
+        email: 'alex.rivera@example.com',
       },
       professional_summary: 'Built resilient distributed systems and interactive frontends.',
       education: [],
@@ -631,7 +631,7 @@ describe('Resume Builder - Multi-Page Rendering & PDF Print Styles', () => {
     const portal = document.getElementById('resume-print-portal');
     expect(portal).not.toBeNull();
     expect(document.body.classList.contains('has-resume-print-portal')).toBe(true);
-    expect(portal.textContent).toContain('Praneeth Kumar');
+    expect(portal.textContent).toContain('Alex Rivera');
     expect(portal.textContent).toContain('Built resilient distributed systems');
     expect(portal.textContent).toContain('FastAPI');
 
@@ -642,7 +642,7 @@ describe('Resume Builder - Multi-Page Rendering & PDF Print Styles', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
     expect(printSpy).toHaveBeenCalledTimes(1);
-    expect(capturedPrintTitle).toBe('Praneeth Kumar - Resume');
+    expect(capturedPrintTitle).toBe('Alex Rivera - Resume');
     expect(capturedPrintTitle).not.toContain('AI Career Preparation Agent');
 
     fireEvent(window, new Event('afterprint'));

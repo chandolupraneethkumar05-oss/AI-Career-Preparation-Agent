@@ -192,6 +192,10 @@ export default function LoginPage() {
     setResetError('');
     try {
       const res = await authApi.forgotPassword(resetEmail);
+      if (res.delivered_via === 'smtp_failed') {
+        setResetError('Email delivery via SMTP failed. Please check SMTP configuration or try again later.');
+        return;
+      }
       setResetSent(true);
       if (res.reset_token) {
         setResetToken(res.reset_token);
@@ -530,7 +534,7 @@ export default function LoginPage() {
                   autoComplete="off"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="praneeth@example.com"
+                  placeholder="you@example.com"
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition-all"
                 />
               </div>

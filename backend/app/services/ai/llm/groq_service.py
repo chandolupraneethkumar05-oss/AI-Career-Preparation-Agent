@@ -12,9 +12,12 @@ import os
 import json
 import time
 import random
+import logging
 import urllib.request
 import urllib.error
 from typing import Dict, Any, List, Optional
+
+logger = logging.getLogger(__name__)
 
 from .multilingual_feedback_service import multilingual_feedback_service
 from ..languages import normalize_feedback_language, is_supported_feedback_language
@@ -82,7 +85,7 @@ class GroqLLMService:
             method="POST"
         )
 
-        with urllib.request.urlopen(req, timeout=12) as response:
+        with urllib.request.urlopen(req, timeout=20) as response:
             if response.status == 200:
                 resp_json = json.loads(response.read().decode("utf-8"))
                 choices = resp_json.get("choices", [])
@@ -102,15 +105,25 @@ class GroqLLMService:
         if not keys_to_try:
             return None
 
+        candidate_models = [self.model, "openai/gpt-oss-120b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+        dedup_models = [m for m in dict.fromkeys(candidate_models) if m and str(m).strip()]
+
         for idx, key in enumerate(keys_to_try):
-            try:
-                res = self._call_groq_with_key(key, prompt, system_instruction, temperature, json_mode)
-                if res:
-                    return res
-            except Exception as exc:
-                if os.getenv("DEBUG_GROQ"):
-                    print(f"[GroqLLMService] Key {idx + 1} call failed: {exc}")
-                continue
+            for model_name in dedup_models:
+                prev_model = self.model
+                self.model = model_name
+                try:
+                    res = self._call_groq_with_key(key, prompt, system_instruction, temperature, json_mode)
+                    if res:
+                        return res
+                except urllib.error.HTTPError as http_err:
+                    logger.warning("GroqLLMService key %d HTTP %s on model %s", idx + 1, http_err.code, model_name)
+                    self.model = prev_model
+                    continue
+                except Exception as exc:
+                    logger.warning("GroqLLMService key %d failed on model %s: %s", idx + 1, model_name, type(exc).__name__)
+                    self.model = prev_model
+                    continue
         return None
 
     def _clean_json_text(self, text: str) -> str:

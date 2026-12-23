@@ -124,7 +124,7 @@ export default function OAuthProviderButtons({
       }
 
       host.innerHTML = '';
-      const width = Math.max(260, Math.min(400, host.offsetWidth || 360));
+      const width = Math.max(220, Math.min(400, host.offsetWidth || 360));
       googleApi.accounts.id.renderButton(host, {
         theme: 'outline',
         size: 'large',
@@ -190,23 +190,26 @@ export default function OAuthProviderButtons({
 
   return (
     <div className="space-y-2.5">
-      <div className="w-full">
+      <div className="relative w-full">
+        <button
+          type="button"
+          onClick={handleGoogleClick}
+          disabled={disabled}
+          className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 text-slate-800 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5 transition-all shadow-xs cursor-pointer disabled:opacity-50 active:scale-[0.99]"
+        >
+          <GoogleIcon className="w-4 h-4 shrink-0" />
+          <span>Continue with Google</span>
+        </button>
         {googleClientId && (
           <div
             ref={googleHostRef}
-            className={gsiButtonReady ? 'w-full flex justify-center min-h-[40px]' : 'hidden'}
+            aria-hidden="true"
+            className={
+              gsiButtonReady && !disabled
+                ? 'absolute inset-0 z-10 opacity-0 overflow-hidden flex items-center justify-center cursor-pointer [&>*]:!w-full [&>*]:!h-full'
+                : 'hidden'
+            }
           />
-        )}
-        {!gsiButtonReady && (
-          <button
-            type="button"
-            onClick={handleGoogleClick}
-            disabled={disabled}
-            className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 text-slate-800 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5 transition-all shadow-xs cursor-pointer disabled:opacity-50 active:scale-[0.99]"
-          >
-            <GoogleIcon className="w-4 h-4 shrink-0" />
-            <span>Continue with Google</span>
-          </button>
         )}
       </div>
 

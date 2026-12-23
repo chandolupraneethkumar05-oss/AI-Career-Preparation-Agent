@@ -577,9 +577,11 @@ Generate 3-5 concrete improvements and 5-6 specific implementation-based intervi
             llm.generate_with_meta, prompt, system_instruction, 0.25
         )
         if not raw or raw.startswith("Local Grounded Engine"):
+            logger.warning("GitHub agent LLM returned no usable external output for %s (provider=%s); using local analyzer.", repo.full_name, used_provider)
             return None, classify_provider("local-deterministic-analyzer")
         parsed = _extract_json_block(raw)
         if not parsed:
+            logger.warning("GitHub agent LLM returned unparseable JSON for %s (provider=%s); using local analyzer.", repo.full_name, used_provider)
             return None, classify_provider("local-deterministic-analyzer")
         prov = classify_provider(used_provider)
         if not prov["used_external_api"]:
