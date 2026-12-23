@@ -35,7 +35,7 @@ services:
       - key: NVIDIA_API_KEY
         sync: false
       - key: NVIDIA_MODEL
-        value: meta/llama-3.3-70b-instruct
+        value: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
       - key: GROQ_API_KEY
         sync: false
       - key: GROQ_MODEL

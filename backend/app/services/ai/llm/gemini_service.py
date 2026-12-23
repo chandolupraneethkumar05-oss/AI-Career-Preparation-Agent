@@ -32,7 +32,7 @@ class GeminiLLMService:
 
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-        self.model = model or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3-flash-preview")
         # Lazy fallback instance to prevent cyclic imports
         self._fallback_instance = None
 
@@ -79,7 +79,13 @@ class GeminiLLMService:
                 "parts": [{"text": system_instruction}]
             }
 
-        candidate_models = ["gemini-flash-latest", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-2.0-flash", self.model]
+        candidate_models = [
+            self.model,
+            "gemini-3.5-flash-lite",
+            "gemini-3-flash-preview",
+            "gemini-flash-latest",
+            "gemini-3.5-flash",
+        ]
         dedup_models = [m for m in dict.fromkeys(candidate_models) if m and str(m).strip()]
 
         payload["generationConfig"]["maxOutputTokens"] = max(
@@ -109,6 +115,8 @@ class GeminiLLMService:
                                 return parts[0]["text"]
             except urllib.error.HTTPError as http_err:
                 logger.warning("GeminiLLMService HTTP %s on model %s", http_err.code, model_name)
+                if http_err.code in (401, 403):
+                    return None
                 continue  # Try next candidate model
             except Exception as exc:
                 logger.warning("GeminiLLMService call failed on model %s: %s", model_name, type(exc).__name__)
@@ -357,7 +365,9 @@ Return valid JSON with exactly these fields:
                         "rationale": parsed.get("rationale", f"Live evaluation for {target_role}"),
                         "expected_focus": parsed.get("expected_focus", "Architectural trade-offs and concrete implementation."),
                         "rubric_guidance": parsed.get("rubric_guidance", "Examine correctness, edge cases, and depth."),
-                        "is_follow_up": bool(last_eval and sequence_number > 1)
+                        "is_follow_up": bool(last_eval and sequence_number > 1),
+                        "is_local_fallback": False,
+                        "model_provider": f"gemini ({self.model})",
                     }
             except Exception:
                 pass
@@ -493,7 +503,9 @@ Evaluate the candidate's answer and return valid JSON with these exact fields:
                     "skill_evidence": {skill: overall},
                     "feedback": parsed.get("feedback", "Good effort. Deepen your explanation of production scale and trade-offs."),
                     "follow_up_needed": True,
-                    "follow_up_reason": f"Evaluated with Gemini AI ({overall}/100)"
+                    "follow_up_reason": f"Evaluated with Gemini AI ({overall}/100)",
+                    "evaluator": f"gemini_{self.model}",
+                    "is_local_fallback": False,
                 }
             except Exception:
                 pass
@@ -567,7 +579,9 @@ Return valid JSON with:
                     "strengths": parsed.get("strengths", fallback_res.get("strengths", [])),
                     "weaknesses": parsed.get("weaknesses", fallback_res.get("weaknesses", [])),
                     "recommendations": parsed.get("recommendations", fallback_res.get("recommendations", [])),
-                    "feedback_summary": parsed.get("feedback_summary", fallback_res.get("feedback_summary", ""))
+                    "feedback_summary": parsed.get("feedback_summary", fallback_res.get("feedback_summary", "")),
+                    "evaluator": f"gemini_{self.model}",
+                    "is_local_fallback": False,
                 })
                 return fallback_res
             except Exception:
@@ -626,7 +640,8 @@ Return JSON with:
                         "quick_answer": parsed["quick_answer"],
                         "topic": parsed.get("topic", topic or "Engineering"),
                         "strategy": parsed.get("strategy", "gemini_real_llm"),
-                        "source": f"gemini_{self.model}"
+                        "source": f"gemini_{self.model}",
+                        "is_local_fallback": False,
                     }
             except Exception:
                 pass

@@ -865,7 +865,8 @@ class LocalGroundedLLMService(BaseLLMService):
                 "rationale": f"Adaptive follow-up probe ({follow_up_type}) targeting {last_skill}. Missing concepts: {', '.join(missing_concepts[:2]) if missing_concepts else 'None'}.",
                 "expected_focus": f"Detailed technical explanation of {last_skill} addressing {', '.join(missing_concepts[:2]) if missing_concepts else 'trade-offs and production constraints'}.",
                 "rubric_guidance": f"Detailed technical explanation of {last_skill} addressing {', '.join(missing_concepts[:2]) if missing_concepts else 'trade-offs and production constraints'}.",
-                "is_follow_up": True
+                "is_follow_up": True,
+                "is_local_fallback": True,
             }
 
         # 1.5 Technology-Focused Question (If technologies explicitly specified or strict_tech_focus enabled)
@@ -896,7 +897,8 @@ class LocalGroundedLLMService(BaseLLMService):
                     "rationale": f"Candidate specified focus on {prime_tech}; evaluating {norm_diff} competency.",
                     "expected_focus": f"Idiomatic {prime_tech} patterns and production awareness regarding {tech_seed}.",
                     "rubric_guidance": f"Idiomatic {prime_tech} patterns and production awareness regarding {tech_seed}.",
-                    "is_follow_up": False
+                    "is_follow_up": False,
+                    "is_local_fallback": True,
                 }
 
         # 2. Resume-Aware Question (Questions 1 or 2 for technical/behavioral if resume skills exist)
@@ -937,7 +939,8 @@ class LocalGroundedLLMService(BaseLLMService):
                 "rationale": f"Candidate resume indicates prior experience with {prime_skill}; validating depth.",
                 "expected_focus": f"System architecture, real project implementation, and empirical validation using {prime_skill}.",
                 "rubric_guidance": f"System architecture, real project implementation, and empirical validation using {prime_skill}.",
-                "is_follow_up": False
+                "is_follow_up": False,
+                "is_local_fallback": True,
             }
 
         # 3. Skill-Gap-Aware Question (Questions 2 or 3 if critical skill gap exists)
@@ -966,7 +969,8 @@ class LocalGroundedLLMService(BaseLLMService):
                 "rationale": f"Candidate profile exhibits an active skill gap in {gap_skill}; testing competency.",
                 "expected_focus": f"Foundational mastery and practical production troubleshooting of {gap_skill}.",
                 "rubric_guidance": f"Foundational mastery and practical production troubleshooting of {gap_skill}.",
-                "is_follow_up": False
+                "is_follow_up": False,
+                "is_local_fallback": True,
             }
 
         # 4. RAG-grounded Curriculum Question
@@ -1024,7 +1028,8 @@ class LocalGroundedLLMService(BaseLLMService):
             "rationale": f"Curriculum grounded in syllabus for {target_role} addressing {topic}.",
             "expected_focus": f"Conceptual depth, engineering trade-offs, and practical application of {topic}.",
             "rubric_guidance": f"Conceptual depth, engineering trade-offs, and practical application of {topic}.",
-            "is_follow_up": False
+            "is_follow_up": False,
+            "is_local_fallback": True,
         }
 
     def evaluate_interview_answer(
@@ -1201,7 +1206,8 @@ class LocalGroundedLLMService(BaseLLMService):
                     language
                 ),
                 "follow_up_needed": True,
-                "follow_up_reason": f"Candidate gave minimal response; follow up with foundational clarification on {skill}."
+                "follow_up_reason": f"Candidate gave minimal response; follow up with foundational clarification on {skill}.",
+                "is_local_fallback": True,
             }
 
         # -------------------------------------------------------------
@@ -1253,7 +1259,8 @@ class LocalGroundedLLMService(BaseLLMService):
                     language
                 ),
                 "follow_up_needed": True,
-                "follow_up_reason": f"Candidate answer diverged from {skill}; redirect back to the core prompt."
+                "follow_up_reason": f"Candidate answer diverged from {skill}; redirect back to the core prompt.",
+                "is_local_fallback": True,
             }
 
         # -------------------------------------------------------------
@@ -1373,7 +1380,8 @@ class LocalGroundedLLMService(BaseLLMService):
             "skill_evidence": {skill: overall},
             "feedback": self._localize_feedback(feedback_en, language),
             "follow_up_needed": follow_up_needed,
-            "follow_up_reason": follow_up_reason
+            "follow_up_reason": follow_up_reason,
+            "is_local_fallback": True,
         }
 
     def generate_final_interview_feedback(
@@ -1396,7 +1404,8 @@ class LocalGroundedLLMService(BaseLLMService):
                 "recommendations": [],
                 "next_best_action": {},
                 "skill_gap_updates": [],
-                "feedback_summary": "No answers evaluated in this session."
+                "feedback_summary": "No answers evaluated in this session.",
+                "is_local_fallback": True,
             }
 
         avg_overall = int(round(sum(e.get("overall_score", 0) for e in evaluations) / count))
@@ -1519,7 +1528,8 @@ class LocalGroundedLLMService(BaseLLMService):
             "skill_gap_updates": skill_gap_updates,
             "feedback_summary": feedback_en,
             "feedback_language": language,
-            "target_role": target_role
+            "target_role": target_role,
+            "is_local_fallback": True,
         }
 
         return multilingual_feedback_service.localize_feedback_report(
@@ -1800,7 +1810,8 @@ class LocalGroundedLLMService(BaseLLMService):
             "quick_answer": answer_text,
             "topic": resolved_topic,
             "strategy": strategy,
-            "source": "rag_grounded" if retrieved_chunks else "local_curriculum_synthesizer"
+            "source": "rag_grounded" if retrieved_chunks else "local_curriculum_synthesizer",
+            "is_local_fallback": True,
         }
 
     def _localize_quick_answer(self, text_en: str, language: str) -> str:
@@ -1840,37 +1851,104 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 self.base_url = self.base_url or "https://api.x.ai/v1"
                 self.model = model or "grok-2-latest"
             elif self.api_key.startswith("hf_"):
-                self.base_url = self.base_url or "https://router.huggingface.co/hf-inference/v1"
-                self.model = model or "Qwen/Qwen2.5-72B-Instruct"
+                self.base_url = self.base_url or "https://router.huggingface.co/v1"
+                self.model = model or "meta-llama/Llama-3.3-70B-Instruct"
             else:
                 self.model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
         else:
             self.model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 
-    def _get_client(self):
-        from openai import OpenAI
-        kwargs = {"api_key": self.api_key, "timeout": 15.0, "max_retries": 0}
-        if self.base_url:
-            kwargs["base_url"] = self.base_url
-        return OpenAI(**kwargs)
+    def _chat_completion(
+        self,
+        messages: List[Dict[str, str]],
+        temperature: float = 0.3,
+        json_mode: bool = False,
+        timeout: int = 20,
+    ) -> Optional[str]:
+        """Executes an OpenAI-compatible chat completion over stdlib urllib (no openai SDK required)."""
+        if not self.api_key:
+            return None
+        import urllib.request
+        import urllib.error
+
+        base = (self.base_url or "https://api.openai.com/v1").rstrip("/")
+        url = f"{base}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "CareerPrep/1.0",
+        }
+        payload: Dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+        }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                if response.status == 200:
+                    resp_json = json.loads(response.read().decode("utf-8"))
+                    choices = resp_json.get("choices", [])
+                    if choices and "message" in choices[0]:
+                        content = choices[0]["message"].get("content")
+                        if content and str(content).strip():
+                            return str(content)
+        except urllib.error.HTTPError as http_err:
+            logger.warning(
+                "OpenAICompatibleLLMService (%s @ %s) HTTP %s",
+                self.model,
+                base,
+                http_err.code,
+            )
+        except Exception as exc:
+            logger.warning(
+                "OpenAICompatibleLLMService (%s @ %s) failed: %s",
+                self.model,
+                base,
+                type(exc).__name__,
+            )
+        return None
+
+    def _provider_id(self) -> str:
+        base = (self.base_url or "").lower()
+        if "x.ai" in base:
+            return f"xai ({self.model})"
+        if "huggingface" in base:
+            return f"huggingface ({self.model})"
+        return f"openai ({self.model})" if self.model else "openai"
+
+    def _clean_json_text(self, text: str) -> str:
+        cleaned = text.strip()
+        if cleaned.startswith("```json"):
+            cleaned = cleaned[7:]
+        elif cleaned.startswith("```"):
+            cleaned = cleaned[3:]
+        if cleaned.endswith("```"):
+            cleaned = cleaned[:-3]
+        return cleaned.strip()
 
     def generate(self, prompt: str, system_instruction: str, temperature: float = 0.3) -> str:
         if not self.api_key:
             return self._fallback.generate(prompt, system_instruction, temperature)
-        try:
-            client = self._get_client()
-            resp = client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": system_instruction},
-                    {"role": "user", "content": prompt}
-                ],
-                temperature=temperature
-            )
-            return resp.choices[0].message.content or ""
-        except Exception as exc:
-            logger.warning("OpenAICompatibleLLMService (%s) generate failed: %s", self.model, type(exc).__name__)
-            return self._fallback.generate(prompt, system_instruction, temperature)
+        content = self._chat_completion(
+            messages=[
+                {"role": "system", "content": system_instruction},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=temperature,
+            json_mode=False,
+        )
+        if content:
+            return content
+        return self._fallback.generate(prompt, system_instruction, temperature)
 
     def generate_grounded_response(
         self,
@@ -1896,46 +1974,44 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 "}"
             )
             
-            from openai import OpenAI
-            client = self._get_client()
             start_time = time.time()
-            resp = client.chat.completions.create(
-                model=self.model,
-                response_format={"type": "json_object"},
+            raw_content = self._chat_completion(
                 messages=[
                     {"role": "system", "content": json_instruction},
-                    {"role": "user", "content": prompt_data["user_prompt"]}
+                    {"role": "user", "content": prompt_data["user_prompt"]},
                 ],
-                temperature=0.3
+                temperature=0.3,
+                json_mode=True,
             )
-            raw_json = resp.choices[0].message.content or "{}"
-            parsed = json.loads(raw_json)
-            latency = round((time.time() - start_time) * 1000, 2)
-            
-            sources = [
-                {
-                    "id": c.get("id"),
-                    "title": c.get("title"),
-                    "category": c.get("category"),
-                    "topic": c.get("topic"),
-                    "difficulty": c.get("difficulty"),
-                    "source": c.get("source"),
-                    "relevance_score": c.get("relevance_score", 1.0)
+            if raw_content:
+                parsed = json.loads(self._clean_json_text(raw_content))
+                latency = round((time.time() - start_time) * 1000, 2)
+                
+                sources = [
+                    {
+                        "id": c.get("id"),
+                        "title": c.get("title"),
+                        "category": c.get("category"),
+                        "topic": c.get("topic"),
+                        "difficulty": c.get("difficulty"),
+                        "source": c.get("source"),
+                        "relevance_score": c.get("relevance_score", 1.0)
+                    }
+                    for c in retrieved_chunks
+                ]
+                
+                return {
+                    "answer": parsed.get("answer", ""),
+                    "key_points": parsed.get("key_points", []),
+                    "recommended_action": parsed.get("recommended_action"),
+                    "sources": sources,
+                    "grounded": len(retrieved_chunks) > 0,
+                    "language": language,
+                    "career_context_applied": f"Role: {user_context.get('target_role')}",
+                    "model_provider": self._provider_id(),
+                    "latency_ms": latency,
+                    "is_local_fallback": False,
                 }
-                for c in retrieved_chunks
-            ]
-            
-            return {
-                "answer": parsed.get("answer", ""),
-                "key_points": parsed.get("key_points", []),
-                "recommended_action": parsed.get("recommended_action"),
-                "sources": sources,
-                "grounded": len(retrieved_chunks) > 0,
-                "language": language,
-                "career_context_applied": f"Role: {user_context.get('target_role')}",
-                "model_provider": f"openai-{self.model}",
-                "latency_ms": latency
-            }
         except Exception:
             # Safe zero-failure fallback to local grounded service
             return self._fallback.generate_grounded_response(query, user_context, retrieved_chunks, language)
@@ -1983,8 +2059,6 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 retrieved_knowledge=retrieved_knowledge
             )
         try:
-            from openai import OpenAI
-            client = self._get_client()
             role = session_config.get('role') or session_config.get('target_role') or kwargs.get('target_role') or kwargs.get('role') or career_context.get('target_role', 'Software Engineer')
             diff = session_config.get('difficulty') or kwargs.get('difficulty') or 'Intermediate'
             prompt = (
@@ -2003,16 +2077,15 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 "3. NEVER duplicate or closely rephrase any of the previously asked questions.\n"
                 "Return JSON with fields: question_text, topic, difficulty, skill, question_type, source_type, rationale, rubric_guidance, is_follow_up."
             )
-            resp = client.chat.completions.create(
-                model=self.model,
-                response_format={"type": "json_object"},
+            raw_content = self._chat_completion(
                 messages=[
                     {"role": "system", "content": "You are an expert technical interviewer. Return clean JSON."},
-                    {"role": "user", "content": prompt}
+                    {"role": "user", "content": prompt},
                 ],
-                temperature=0.4
+                temperature=0.4,
+                json_mode=True,
             )
-            raw = json.loads(resp.choices[0].message.content or "{}")
+            raw = json.loads(self._clean_json_text(raw_content)) if raw_content else {}
             q_text = raw.get("question_text") or raw.get("question")
             if q_text:
                 return {
@@ -2023,9 +2096,12 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     "skill": raw.get("skill", "Engineering"),
                     "question_type": raw.get("question_type", "Follow-up" if raw.get("is_follow_up") else "technical"),
                     "source_type": raw.get("source_type", "adaptive_followup" if raw.get("is_follow_up") else "rag_curriculum"),
+                    "generated_source": self._provider_id(),
+                    "model_provider": self._provider_id(),
                     "rationale": raw.get("rationale", ""),
                     "rubric_guidance": raw.get("rubric_guidance", "Demonstrate conceptual accuracy."),
-                    "is_follow_up": raw.get("is_follow_up", bool(adaptive_decision and adaptive_decision.get("action") == "follow_up"))
+                    "is_follow_up": raw.get("is_follow_up", bool(adaptive_decision and adaptive_decision.get("action") == "follow_up")),
+                    "is_local_fallback": False,
                 }
         except Exception:
             pass
@@ -2072,8 +2148,6 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 interview_type=interview_type
             )
         try:
-            from openai import OpenAI
-            client = self._get_client()
             prompt = (
                 f"Question: {question.get('question_text') or question.get('question')}\n"
                 f"Topic: {question.get('topic') or question.get('skill')}, Skill: {question.get('skill')}\n"
@@ -2102,16 +2176,15 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 f"- follow_up_needed (boolean)\n"
                 f"- follow_up_reason (string or null)"
             )
-            resp = client.chat.completions.create(
-                model=self.model,
-                response_format={"type": "json_object"},
+            raw_content = self._chat_completion(
                 messages=[
                     {"role": "system", "content": "You are an objective technical interviewer evaluator. Return clean JSON."},
-                    {"role": "user", "content": prompt}
+                    {"role": "user", "content": prompt},
                 ],
-                temperature=0.2
+                temperature=0.2,
+                json_mode=True,
             )
-            raw = json.loads(resp.choices[0].message.content or "{}")
+            raw = json.loads(self._clean_json_text(raw_content)) if raw_content else {}
             if "overall_score" in raw:
                 raw["skill_evidence"] = {question.get("skill", "Core"): raw.get("overall_score", 70)}
                 # Ensure parity keys exist
@@ -2124,6 +2197,8 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 raw["detected_topics"] = raw.get("detected_topics", [question.get("skill", "General")])
                 raw["recommended_follow_up_type"] = raw.get("recommended_follow_up_type", "conceptual_probe")
                 raw["recommended_difficulty"] = raw.get("recommended_difficulty", difficulty or "Intermediate")
+                raw["evaluator"] = self._provider_id()
+                raw["is_local_fallback"] = False
                 return raw
         except Exception:
             pass
@@ -2153,8 +2228,6 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 session, questions, answers, evaluations, career_context, language
             )
         try:
-            from openai import OpenAI
-            client = self._get_client()
             prompt = (
                 f"Session: {json.dumps(session)}\n"
                 f"Questions: {json.dumps(questions)}\n"
@@ -2164,18 +2237,19 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 f"strengths (list), weaknesses (list), recommendations (list), next_best_action (title, action, route, reason), "
                 f"skill_gap_updates (list of objects: skill_name, score, priority, reason), feedback_summary (string)."
             )
-            resp = client.chat.completions.create(
-                model=self.model,
-                response_format={"type": "json_object"},
+            raw_content = self._chat_completion(
                 messages=[
                     {"role": "system", "content": "You are a senior hiring director. Return clean JSON summary."},
-                    {"role": "user", "content": prompt}
+                    {"role": "user", "content": prompt},
                 ],
-                temperature=0.2
+                temperature=0.2,
+                json_mode=True,
             )
-            raw = json.loads(resp.choices[0].message.content or "{}")
+            raw = json.loads(self._clean_json_text(raw_content)) if raw_content else {}
             if "overall_score" in raw:
                 raw["target_role"] = session.get("role", "Machine Learning Engineer")
+                raw["evaluator"] = self._provider_id()
+                raw["is_local_fallback"] = False
                 return multilingual_feedback_service.localize_feedback_report(raw, target_language=language)
         except Exception:
             pass
@@ -2231,22 +2305,22 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 f"- Return clean JSON with fields: {{\"quick_answer\": \"string\", \"topic\": \"string\", \"strategy\": \"string\"}}"
             )
 
-            resp = client.chat.completions.create(
-                model=self.model,
-                response_format={"type": "json_object"},
+            raw_content = self._chat_completion(
                 messages=[
                     {"role": "system", "content": "You are an expert technical interview practice coach. Return clean JSON."},
-                    {"role": "user", "content": prompt}
+                    {"role": "user", "content": prompt},
                 ],
-                temperature=0.3
+                temperature=0.3,
+                json_mode=True,
             )
-            raw = json.loads(resp.choices[0].message.content or "{}")
+            raw = json.loads(self._clean_json_text(raw_content)) if raw_content else {}
             if raw.get("quick_answer"):
                 return {
                     "quick_answer": raw["quick_answer"],
                     "topic": raw.get("topic", topic or "General Technical"),
                     "strategy": raw.get("strategy", "real_llm_synthesis"),
-                    "source": "real_llm"
+                    "source": self._provider_id(),
+                    "is_local_fallback": False,
                 }
         except Exception:
             pass
@@ -2262,25 +2336,9 @@ class OpenAICompatibleLLMService(BaseLLMService):
     ) -> Optional[Dict[str, Any]]:
         """Deep contextual resume evaluation and ATS scoring using OpenAI."""
         if not self.api_key:
-            # Fallback cascade: Gemini -> Groq -> None
-            if os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
-                try:
-                    from .gemini_service import GeminiLLMService
-                    return GeminiLLMService().analyze_resume(resume_text, target_role, job_description)
-                except Exception:
-                    pass
-            if os.getenv("GROQ_API_KEY"):
-                try:
-                    from .groq_service import GroqLLMService
-                    return GroqLLMService().analyze_resume(resume_text, target_role, job_description)
-                except Exception:
-                    pass
             return None
 
         try:
-            from openai import OpenAI
-            client = self._get_client()
-
             system_prompt = (
                 "You are a Senior Principal Technical Recruiter and ATS Auditor. "
                 "Analyze the candidate's actual resume text against the target role and job description. "
@@ -2313,33 +2371,19 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 "}"
             )
 
-            resp = client.chat.completions.create(
-                model=self.model,
-                response_format={"type": "json_object"},
+            raw_content = self._chat_completion(
                 messages=[
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
+                    {"role": "user", "content": user_prompt},
                 ],
-                temperature=0.2
+                temperature=0.2,
+                json_mode=True,
             )
-            raw = json.loads(resp.choices[0].message.content or "{}")
+            raw = json.loads(self._clean_json_text(raw_content)) if raw_content else {}
             if "ats_score" in raw and "extracted_skills" in raw:
                 return raw
         except Exception:
             pass
-
-        if os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
-            try:
-                from .gemini_service import GeminiLLMService
-                return GeminiLLMService().analyze_resume(resume_text, target_role, job_description)
-            except Exception:
-                pass
-        if os.getenv("GROQ_API_KEY"):
-            try:
-                from .groq_service import GroqLLMService
-                return GroqLLMService().analyze_resume(resume_text, target_role, job_description)
-            except Exception:
-                pass
         return None
 
 
@@ -2405,6 +2449,20 @@ class CascadingLLMService(BaseLLMService):
         text, _ = self.generate_with_meta(prompt, system_instruction, temperature)
         return text
 
+    @staticmethod
+    def _is_local_fallback_result(res: Any) -> bool:
+        if not isinstance(res, dict):
+            return True
+        if res.get("is_local_fallback") is True:
+            return True
+        if res.get("is_local_fallback") is False:
+            return False
+        for key in ("model_provider", "evaluator", "source"):
+            val = str(res.get(key) or "").lower()
+            if val and any(m in val for m in ("local-grounded", "local_grounded", "local_curriculum", "local-deterministic", "hallucination-guard", "calibrated_skip")):
+                return True
+        return False
+
     def generate_grounded_response(
         self,
         query: str,
@@ -2419,57 +2477,73 @@ class CascadingLLMService(BaseLLMService):
                     res
                     and isinstance(res, dict)
                     and res.get("answer")
-                    and res.get("model_provider") != "local-grounded-engine"
+                    and not self._is_local_fallback_result(res)
                 ):
+                    self.last_provider_used = res.get("model_provider") or self._service_label(s)
                     return res
             except Exception as e:
                 logger.warning("CascadingLLM: %s generate_grounded_response failed: %s", type(s).__name__, e)
+        self.last_provider_used = "local-grounded-engine"
         return self._all_services()[-1].generate_grounded_response(query, user_context, retrieved_chunks, language)
 
     def generate_interview_question(self, *args, **kwargs) -> Dict[str, Any]:
         for s in self._all_services():
+            if isinstance(s, LocalGroundedLLMService):
+                continue
             try:
                 res = s.generate_interview_question(*args, **kwargs)
-                if res and isinstance(res, dict) and res.get("question"):
+                if res and isinstance(res, dict) and (res.get("question") or res.get("question_text")) and not self._is_local_fallback_result(res):
+                    self.last_provider_used = res.get("model_provider") or self._service_label(s)
                     return res
             except Exception as e:
-                import logging
-                logging.getLogger(__name__).warning(f"CascadingLLM: {type(s).__name__} generate_interview_question failed: {e}")
+                logger.warning("CascadingLLM: %s generate_interview_question failed: %s", type(s).__name__, e)
+        self.last_provider_used = "local-grounded-engine"
         return self._all_services()[-1].generate_interview_question(*args, **kwargs)
 
     def evaluate_interview_answer(self, *args, **kwargs) -> Dict[str, Any]:
         for s in self._all_services():
+            if isinstance(s, LocalGroundedLLMService):
+                continue
             try:
                 res = s.evaluate_interview_answer(*args, **kwargs)
-                if res and isinstance(res, dict) and res.get("evaluator") != "calibrated_skip_handler":
+                if res and isinstance(res, dict) and res.get("evaluator") != "calibrated_skip_handler" and not self._is_local_fallback_result(res):
                     fb = res.get("feedback", "")
                     if len(fb.strip()) > 20:
+                        self.last_provider_used = res.get("evaluator") or self._service_label(s)
                         return res
+                elif res and isinstance(res, dict) and res.get("evaluator") == "calibrated_skip_handler":
+                    return res
             except Exception as e:
-                import logging
-                logging.getLogger(__name__).warning(f"CascadingLLM: {type(s).__name__} evaluate_interview_answer failed: {e}")
+                logger.warning("CascadingLLM: %s evaluate_interview_answer failed: %s", type(s).__name__, e)
+        self.last_provider_used = "local-grounded-engine"
         return self._all_services()[-1].evaluate_interview_answer(*args, **kwargs)
 
     def generate_final_interview_feedback(self, *args, **kwargs) -> Dict[str, Any]:
         for s in self._all_services():
+            if isinstance(s, LocalGroundedLLMService):
+                continue
             try:
                 res = s.generate_final_interview_feedback(*args, **kwargs)
-                if res and isinstance(res, dict) and res.get("feedback_summary"):
+                if res and isinstance(res, dict) and res.get("feedback_summary") and not self._is_local_fallback_result(res):
+                    self.last_provider_used = res.get("evaluator") or self._service_label(s)
                     return res
             except Exception as e:
-                import logging
-                logging.getLogger(__name__).warning(f"CascadingLLM: {type(s).__name__} generate_final_interview_feedback failed: {e}")
+                logger.warning("CascadingLLM: %s generate_final_interview_feedback failed: %s", type(s).__name__, e)
+        self.last_provider_used = "local-grounded-engine"
         return self._all_services()[-1].generate_final_interview_feedback(*args, **kwargs)
 
     def generate_quick_answer(self, *args, **kwargs) -> Dict[str, Any]:
         for s in self._all_services():
+            if isinstance(s, LocalGroundedLLMService):
+                continue
             try:
                 res = s.generate_quick_answer(*args, **kwargs)
-                if res and isinstance(res, dict) and res.get("answer"):
+                if res and isinstance(res, dict) and (res.get("quick_answer") or res.get("answer")) and not self._is_local_fallback_result(res):
+                    self.last_provider_used = res.get("source") or self._service_label(s)
                     return res
             except Exception as e:
-                import logging
-                logging.getLogger(__name__).warning(f"CascadingLLM: {type(s).__name__} generate_quick_answer failed: {e}")
+                logger.warning("CascadingLLM: %s generate_quick_answer failed: %s", type(s).__name__, e)
+        self.last_provider_used = "local-grounded-engine"
         return self._all_services()[-1].generate_quick_answer(*args, **kwargs)
 
     def analyze_resume(self, *args, **kwargs) -> Optional[Dict[str, Any]]:
@@ -2603,7 +2677,7 @@ def create_service_for_key(api_key: Optional[str], default_factory=None) -> Base
     Falls back seamlessly across cloud providers if the primary key fails or rate-limits.
     """
     clean_key = (api_key or "").strip()
-    if not clean_key:
+    if not _is_configured_api_key(clean_key):
         return default_factory() if default_factory else get_llm_service()
 
     primary = None
@@ -2620,7 +2694,7 @@ def create_service_for_key(api_key: Optional[str], default_factory=None) -> Base
             pass
     elif clean_key.startswith("hf_"):
         try:
-            primary = OpenAICompatibleLLMService(api_key=clean_key, base_url="https://router.huggingface.co/hf-inference/v1", model="Qwen/Qwen2.5-72B-Instruct")
+            primary = OpenAICompatibleLLMService(api_key=clean_key, base_url="https://router.huggingface.co/v1", model="meta-llama/Llama-3.3-70B-Instruct")
         except Exception:
             pass
     elif clean_key.startswith("nvapi-"):
@@ -2686,7 +2760,7 @@ def get_interview_mode_llm_service(mode: Optional[str] = "text", purpose: str = 
     fallback_factory = get_evaluator_llm_service if purpose == "evaluator" else get_question_generator_llm_service
 
     chain: List[BaseLLMService] = []
-    if key and key.strip():
+    if _is_configured_api_key(key):
         primary = create_service_for_key(key, default_factory=None)
         if primary:
             chain.append(primary)

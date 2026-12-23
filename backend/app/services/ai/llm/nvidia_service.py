@@ -36,7 +36,7 @@ class NvidiaLLMService:
         model: Optional[str] = None
     ):
         self.api_key = api_key or os.getenv("NVIDIA_API_KEY")
-        self.model = model or os.getenv("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct")
+        self.model = model or os.getenv("NVIDIA_MODEL", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")
         self._fallback_instance = None
 
     @property
@@ -83,10 +83,9 @@ class NvidiaLLMService:
         messages.append({"role": "user", "content": prompt})
 
         candidate_models = [
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
             self.model,
-            "meta/llama-3.3-70b-instruct",
-            "meta/llama-3.1-70b-instruct",
-            "nvidia/llama-3.3-nemotron-super-49b-v1",
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
         ]
         dedup_models = [m for m in dict.fromkeys(candidate_models) if m and str(m).strip()]
 
@@ -96,7 +95,7 @@ class NvidiaLLMService:
                 "messages": messages,
                 "temperature": temperature,
                 "top_p": 0.7,
-                "max_tokens": 2048,
+                "max_tokens": 4096,
                 "stream": False
             }
             if json_mode:
@@ -111,15 +110,19 @@ class NvidiaLLMService:
                     method="POST"
                 )
 
-                with urllib.request.urlopen(req, timeout=18) as response:
+                with urllib.request.urlopen(req, timeout=15) as response:
                     if response.status == 200:
                         resp_json = json.loads(response.read().decode("utf-8"))
                         choices = resp_json.get("choices", [])
                         if choices and "message" in choices[0]:
-                            self.model = model_name
-                            return choices[0]["message"].get("content")
+                            content = choices[0]["message"].get("content")
+                            if content and str(content).strip():
+                                self.model = model_name
+                                return content
             except urllib.error.HTTPError as http_err:
                 logger.warning("NvidiaLLMService HTTP %s on model %s", http_err.code, model_name)
+                if http_err.code in (401, 403):
+                    return None
                 continue
             except Exception as exc:
                 logger.warning("NvidiaLLMService request failed on model %s: %s", model_name, type(exc).__name__)
@@ -298,6 +301,7 @@ Return valid JSON with exactly these fields:
                     parsed["skill"] = skill
                     parsed["language"] = language
                     parsed["evaluator"] = f"nvidia_{self.model}"
+                    parsed["is_local_fallback"] = False
 
                     # Localize if non-English
                     if language and language != "en" and is_supported_feedback_language(language):
@@ -406,6 +410,7 @@ Return valid JSON with exactly these fields:
                 if "overall_score" in parsed:
                     parsed["target_role"] = role
                     parsed["evaluator"] = f"nvidia_{self.model}"
+                    parsed["is_local_fallback"] = False
                     if language and language != "en" and is_supported_feedback_language(language):
                         return multilingual_feedback_service.localize_feedback_report(parsed, target_language=language)
                     return parsed
@@ -514,7 +519,9 @@ Return valid JSON with exactly these fields:
                             "rationale": parsed.get("rationale", f"NVIDIA NIM generation for {target_role}"),
                             "expected_focus": parsed.get("expected_focus", "Architectural trade-offs and concrete implementation."),
                             "rubric_guidance": parsed.get("rubric_guidance", "Examine correctness, edge cases, and depth."),
-                            "is_follow_up": bool(previous_evaluations and sequence_number > 1)
+                            "is_follow_up": bool(previous_evaluations and sequence_number > 1),
+                            "is_local_fallback": False,
+                            "model_provider": f"nvidia ({self.model})",
                         }
                 except Exception:
                     pass

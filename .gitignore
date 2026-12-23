@@ -51,7 +51,10 @@ backend/storage/recordings/*
 *.pdf
 *.pptx
 *.xlsx
+*.zip
 *.log
+idp_report_latex/
+PROTOCOL_SHIELD_PROJECT_BLUEPRINT.md
 
 # Editor and OS clutter
 .DS_Store

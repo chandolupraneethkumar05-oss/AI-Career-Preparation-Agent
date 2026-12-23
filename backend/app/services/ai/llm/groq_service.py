@@ -105,7 +105,7 @@ class GroqLLMService:
         if not keys_to_try:
             return None
 
-        candidate_models = [self.model, "openai/gpt-oss-120b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+        candidate_models = [self.model, "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
         dedup_models = [m for m in dict.fromkeys(candidate_models) if m and str(m).strip()]
 
         for idx, key in enumerate(keys_to_try):
@@ -119,6 +119,8 @@ class GroqLLMService:
                 except urllib.error.HTTPError as http_err:
                     logger.warning("GroqLLMService key %d HTTP %s on model %s", idx + 1, http_err.code, model_name)
                     self.model = prev_model
+                    if http_err.code in (401, 403):
+                        break
                     continue
                 except Exception as exc:
                     logger.warning("GroqLLMService key %d failed on model %s: %s", idx + 1, model_name, type(exc).__name__)
@@ -365,7 +367,9 @@ Return valid JSON with exactly these fields:
                         "rationale": parsed.get("rationale", f"Live Groq generation for {target_role}"),
                         "expected_focus": parsed.get("expected_focus", "Architectural trade-offs and concrete implementation."),
                         "rubric_guidance": parsed.get("rubric_guidance", "Examine correctness, edge cases, and depth."),
-                        "is_follow_up": bool(last_eval and sequence_number > 1)
+                        "is_follow_up": bool(last_eval and sequence_number > 1),
+                        "is_local_fallback": False,
+                        "model_provider": f"groq ({self.model})",
                     }
             except Exception:
                 pass
@@ -508,6 +512,7 @@ Return valid JSON with exactly these fields:
                     parsed["skill"] = skill
                     parsed["language"] = language
                     parsed["evaluator"] = f"groq_{self.model}"
+                    parsed["is_local_fallback"] = False
                     return parsed
             except Exception:
                 pass
@@ -589,6 +594,8 @@ Return valid JSON with exactly:
                     parsed["weaknesses"] = parsed.get("weaknesses") or fallback_res.get("weaknesses", [])
                     parsed["recommendations"] = parsed.get("recommendations") or fallback_res.get("recommendations", [])
                     parsed["feedback_summary"] = parsed.get("feedback_summary") or fallback_res.get("feedback_summary", "")
+                    parsed["evaluator"] = f"groq_{self.model}"
+                    parsed["is_local_fallback"] = False
                     return multilingual_feedback_service.localize_feedback_report(parsed, target_language=language)
             except Exception:
                 pass
@@ -629,7 +636,8 @@ Return valid JSON with exactly:
                         "quick_answer": parsed["quick_answer"],
                         "topic": parsed.get("topic", topic or "Technical"),
                         "strategy": parsed.get("strategy", "groq_lpu_synthesis"),
-                        "source": "groq_llm"
+                        "source": f"groq_{self.model}",
+                        "is_local_fallback": False,
                     }
             except Exception:
                 pass

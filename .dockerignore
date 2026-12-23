@@ -42,6 +42,9 @@ tests/
 scripts/
 *.docx
 *.pdf
+*.zip
 *.log
+idp_report_latex/
+PROTOCOL_SHIELD_PROJECT_BLUEPRINT.md
 brain/
 .system_generated/
