@@ -999,6 +999,10 @@ class PeerRoomSession(Base):
     topic = Column(String(256), nullable=True)
     status = Column(String(32), nullable=False, default="waiting")
 
+    owner_id = Column(String(64), nullable=True, index=True)
+    access_token_hash = Column(String(64), nullable=True, index=True)
+    expires_at = Column(DateTime, nullable=True, index=True)
+
     interviewer_id = Column(String(64), nullable=True, index=True)
     candidate_id = Column(String(64), nullable=True, index=True)
     interviewer_name = Column(String(128), nullable=True)
@@ -1235,65 +1239,69 @@ class GitHubInterviewQuestion(Base):
 
 def seed_initial_data(db):
     """
-    Seeds default candidate account with honest starting defaults (0 XP, 0 streak),
-    ensures default profile and reminder preferences exist, and populates initial skill taxonomy.
+    Seeds core skill taxonomy and (ONLY when explicitly enabled in non-production)
+    development seed candidate data with honest starting defaults (0 XP, 0 streak).
+    Never seeds default demo credentials or resets passwords in production.
     Uses a safe transaction with rollback handling and avoids unnecessary intermediate commits.
     """
+    from ..core.config import _parse_bool, get_runtime_setting, is_runtime_production
     from ..core.security import hash_password
+
     DEFAULT_USER_ID = "user-001"
+    allow_demo_seed = (
+        not is_runtime_production()
+        and _parse_bool(get_runtime_setting("ENABLE_DEMO_SEEDING", "ENABLE_DEMO_SEEDING"), False)
+    )
 
     try:
-        existing_user = db.query(User).filter(User.id == DEFAULT_USER_ID).first()
+        if allow_demo_seed:
+            existing_user = db.query(User).filter(User.id == DEFAULT_USER_ID).first()
 
-        if not existing_user:
-            # Create default candidate account
-            default_user = User(
-                id=DEFAULT_USER_ID,
-                email="candidate@example.com",
-                name="Candidate",
-                hashed_password=hash_password("DemoCandidate123!"),
-                role="AI/ML Engineer",
-                target_role="Machine Learning Engineer",
-                xp=0,
-                level=1,
-                streak=0,
-                longest_streak=0
-            )
-            db.add(default_user)
-            db.flush()
-        elif not existing_user.hashed_password:
-            existing_user.hashed_password = hash_password("DemoCandidate123!")
-            db.flush()
+            if not existing_user:
+                default_user = User(
+                    id=DEFAULT_USER_ID,
+                    email="candidate@example.com",
+                    name="Candidate",
+                    hashed_password=hash_password("DemoCandidate123!"),
+                    role="AI/ML Engineer",
+                    account_role="candidate",
+                    target_role="Machine Learning Engineer",
+                    xp=0,
+                    level=1,
+                    streak=0,
+                    longest_streak=0
+                )
+                db.add(default_user)
+                db.flush()
+            # Never overwrite an existing user's password hash on startup
 
-        # Independently check whether profile exists and create only when missing
-        existing_profile = db.query(Profile).filter(Profile.user_id == DEFAULT_USER_ID).first()
-        if not existing_profile:
-            default_profile = Profile(
-                user_id=DEFAULT_USER_ID,
-                bio="Software and Machine Learning Engineer specializing in full-stack AI applications, LLMs, and autonomous agent systems.",
-                target_company="Leading Technology Companies",
-                experience_level="Entry to Mid Level",
-                resume_headline="Machine Learning & Software Engineer"
-            )
-            db.add(default_profile)
-            db.flush()
+            existing_profile = db.query(Profile).filter(Profile.user_id == DEFAULT_USER_ID).first()
+            if not existing_profile:
+                default_profile = Profile(
+                    user_id=DEFAULT_USER_ID,
+                    bio="Software and Machine Learning Engineer specializing in full-stack AI applications, LLMs, and autonomous agent systems.",
+                    target_company="Leading Technology Companies",
+                    experience_level="Entry to Mid Level",
+                    resume_headline="Machine Learning & Software Engineer"
+                )
+                db.add(default_profile)
+                db.flush()
 
-        # Independently check whether reminder preferences exist and create only when missing
-        existing_reminder = db.query(ReminderPreference).filter(ReminderPreference.user_id == DEFAULT_USER_ID).first()
-        if not existing_reminder:
-            default_reminder = ReminderPreference(
-                user_id=DEFAULT_USER_ID,
-                enabled=False,
-                time="19:00",
-                preferred_time="19:00",
-                method="email",
-                email="candidate@example.com",
-                timezone="UTC",
-                frequency="daily",
-                target_role="Machine Learning Engineer"
-            )
-            db.add(default_reminder)
-            db.flush()
+            existing_reminder = db.query(ReminderPreference).filter(ReminderPreference.user_id == DEFAULT_USER_ID).first()
+            if not existing_reminder:
+                default_reminder = ReminderPreference(
+                    user_id=DEFAULT_USER_ID,
+                    enabled=False,
+                    time="19:00",
+                    preferred_time="19:00",
+                    method="email",
+                    email="candidate@example.com",
+                    timezone="UTC",
+                    frequency="daily",
+                    target_role="Machine Learning Engineer"
+                )
+                db.add(default_reminder)
+                db.flush()
 
         # Seed core skills taxonomy if empty
         if db.query(Skill).count() == 0:
@@ -1317,8 +1325,8 @@ def seed_initial_data(db):
             db.add_all(initial_skills)
             db.flush()
 
-        # Seed initial approved interview experiences for career preparation if empty
-        if db.query(InterviewExperience).count() == 0:
+        # Seed initial approved interview experiences for career preparation if empty (requires seed user)
+        if allow_demo_seed and db.query(InterviewExperience).count() == 0:
             exp1 = InterviewExperience(
                 id="exp-seed-001",
                 user_id="user-001",

@@ -3,6 +3,7 @@ Weekly Goals & Streak Recovery API Routes
 AI Career Preparation Agent
 """
 
+import logging
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -22,6 +23,7 @@ from ...services.goal_service import (
 from ..deps import get_current_user, verify_user_ownership
 
 router = APIRouter(prefix="/goals", tags=["Weekly Goals & Streaks"])
+logger = logging.getLogger("goals_routes")
 
 
 @router.get("/weekly", response_model=WeeklyGoalResponse)
@@ -39,8 +41,9 @@ def get_current_weekly_goals(
         return get_or_create_weekly_goal(db, user_id=effective_user_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Internal error retrieving goals: {str(exc)}")
+    except Exception:
+        logger.exception("Error retrieving goals for user_id=%s", effective_user_id)
+        raise HTTPException(status_code=500, detail="Internal error retrieving goals.")
 
 
 @router.put("/weekly", response_model=WeeklyGoalResponse)
@@ -58,8 +61,9 @@ def update_current_weekly_goals(
         return update_weekly_goal(db, user_id=effective_user_id, updates=updates)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Internal error updating goals: {str(exc)}")
+    except Exception:
+        logger.exception("Error updating goals for user_id=%s", effective_user_id)
+        raise HTTPException(status_code=500, detail="Internal error updating goals.")
 
 
 @router.post("/streak-recovery", response_model=StreakRecoveryResponse)
@@ -77,5 +81,6 @@ def recover_candidate_streak(
         return attempt_streak_recovery(db, user_id=effective_user_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Internal error applying streak recovery: {str(exc)}")
+    except Exception:
+        logger.exception("Error applying streak recovery for user_id=%s", effective_user_id)
+        raise HTTPException(status_code=500, detail="Internal error applying streak recovery.")

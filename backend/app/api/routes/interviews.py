@@ -3,11 +3,12 @@ Mock Interview Routes
 AI Career Preparation Agent
 """
 
-import os
+import html
 import json
 import logging
-import uuid
+import os
 import re
+import uuid
 from typing import Optional, Dict, Any, List
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form, Request
 from fastapi.responses import StreamingResponse
@@ -16,7 +17,13 @@ from sqlalchemy.orm import Session
 from ...db.database import get_db
 from ...db.models import Interview, InterviewRecording, User, utc_now
 from ..deps import get_current_user, get_optional_current_user, verify_user_ownership
-from ...core.security import create_stream_ticket, verify_stream_ticket, verify_consumed_ticket_for_range
+from ...core.security import (
+    create_stream_ticket,
+    enforce_rate_limit,
+    verify_consumed_ticket_for_range,
+    verify_stream_ticket,
+)
+from ...services.ai.usage_guard import acquire_ai_slot, check_ai_quota
 from ...schemas.interview import (
     InterviewCreate,
     InterviewResponse,
@@ -57,7 +64,13 @@ router = APIRouter(prefix="/interviews", tags=["Mock Interviews"])
 # Generative AI Multi-Turn Interview Engine Endpoints
 # =========================================================================
 
-@router.post("/start", response_model=InterviewSessionResponse)
+@router.post(
+    "/start",
+    response_model=InterviewSessionResponse,
+    dependencies=[
+        Depends(enforce_rate_limit(max_requests=15, window_seconds=60, prefix="int_start", per_user=True, user_max_requests=10))
+    ],
+)
 def start_interview_session(
     request: InterviewStartRequest,
     user_id: Optional[str] = Query(None, description="Candidate User ID"),
@@ -71,11 +84,16 @@ def start_interview_session(
     """
     try:
         effective_user_id = verify_user_ownership(request.user_id or user_id, current_user)
-        return default_interview_engine.start_session(db=db, user_id=effective_user_id, request=request)
+        check_ai_quota(effective_user_id, feature="interview_start")
+        with acquire_ai_slot(effective_user_id):
+            return default_interview_engine.start_session(db=db, user_id=effective_user_id, request=request)
     except HTTPException:
         raise
-    except Exception as e:
+    except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        logger.exception("Failed to start interview session")
+        raise HTTPException(status_code=500, detail="Failed to start interview session.")
 
 
 @router.get("/{session_id}/current-question", response_model=InterviewSessionResponse)
@@ -94,11 +112,18 @@ def get_current_question(
         return default_interview_engine.get_current_question(db=db, user_id=effective_user_id, session_id=session_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("Failed to fetch current question for session %s", session_id)
+        raise HTTPException(status_code=500, detail="Failed to retrieve current interview question.")
 
 
-@router.post("/{session_id}/answer", response_model=AnswerSubmissionResponse)
+@router.post(
+    "/{session_id}/answer",
+    response_model=AnswerSubmissionResponse,
+    dependencies=[
+        Depends(enforce_rate_limit(max_requests=30, window_seconds=60, prefix="int_answer", per_user=True, user_max_requests=20))
+    ],
+)
 def submit_answer(
     session_id: str,
     answer_in: SubmitAnswerRequest,
@@ -112,20 +137,31 @@ def submit_answer(
     Dynamically generates the next question or completes the interview.
     """
     effective_user_id = verify_user_ownership(answer_in.user_id or user_id, current_user)
+    check_ai_quota(effective_user_id, feature="interview_answer")
     try:
-        return default_interview_engine.submit_answer(
-            db=db,
-            user_id=effective_user_id,
-            session_id=session_id,
-            request=answer_in
-        )
+        with acquire_ai_slot(effective_user_id):
+            return default_interview_engine.submit_answer(
+                db=db,
+                user_id=effective_user_id,
+                session_id=session_id,
+                request=answer_in
+            )
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("Failed to submit interview answer for session %s", session_id)
+        raise HTTPException(status_code=500, detail="Failed to evaluate interview answer.")
 
 
-@router.post("/{session_id}/complete", response_model=FinalInterviewReportResponse)
+@router.post(
+    "/{session_id}/complete",
+    response_model=FinalInterviewReportResponse,
+    dependencies=[
+        Depends(enforce_rate_limit(max_requests=10, window_seconds=60, prefix="int_complete", per_user=True, user_max_requests=8))
+    ],
+)
 def complete_interview_session(
     session_id: str,
     user_id: Optional[str] = Query(None, description="Candidate User ID"),
@@ -137,12 +173,17 @@ def complete_interview_session(
     synchronizes Skill Gaps, logs verified +100 XP activity, and recommends Next-Best-Action.
     """
     effective_user_id = verify_user_ownership(user_id, current_user)
+    check_ai_quota(effective_user_id, feature="interview_complete")
     try:
-        return default_interview_engine.complete_session(db=db, user_id=effective_user_id, session_id=session_id)
+        with acquire_ai_slot(effective_user_id):
+            return default_interview_engine.complete_session(db=db, user_id=effective_user_id, session_id=session_id)
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("Failed to complete interview session %s", session_id)
+        raise HTTPException(status_code=500, detail="Failed to finalize interview report.")
 
 
 @router.get("/{session_id}/detail")
@@ -160,11 +201,18 @@ def get_interview_transcript(
         return default_interview_engine.get_session_detail(db=db, user_id=effective_user_id, session_id=session_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("Failed to fetch interview transcript for session %s", session_id)
+        raise HTTPException(status_code=500, detail="Failed to retrieve interview transcript.")
 
 
-@router.post("/quick-answer", response_model=QuickAnswerResponse)
+@router.post(
+    "/quick-answer",
+    response_model=QuickAnswerResponse,
+    dependencies=[
+        Depends(enforce_rate_limit(max_requests=20, window_seconds=60, prefix="int_quick_answer", per_user=True, user_max_requests=15))
+    ],
+)
 def generate_quick_answer(
     request: QuickAnswerRequest,
     user_id: Optional[str] = Query(None, description="Candidate User ID"),
@@ -177,19 +225,27 @@ def generate_quick_answer(
     """
     try:
         effective_user_id = verify_user_ownership(request.user_id or user_id, current_user)
-        return default_interview_engine.generate_quick_answer(
-            db=db,
-            user_id=effective_user_id,
-            request=request
-        )
+        check_ai_quota(effective_user_id, feature="quick_answer")
+        with acquire_ai_slot(effective_user_id):
+            return default_interview_engine.generate_quick_answer(
+                db=db,
+                user_id=effective_user_id,
+                request=request
+            )
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         logger.exception("Quick-answer generation failed")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Quick-answer generation failed.")
 
 
-@router.post("/transcribe-audio", response_model=TranscribeAudioResponse)
+@router.post(
+    "/transcribe-audio",
+    response_model=TranscribeAudioResponse,
+    dependencies=[
+        Depends(enforce_rate_limit(max_requests=15, window_seconds=60, prefix="int_transcribe", per_user=True, user_max_requests=10))
+    ],
+)
 async def transcribe_audio_payload(
     file: UploadFile = File(..., description="Binary audio payload (WebM, WAV, OGG, MP4)"),
     language: Optional[str] = Form("en", description="Target speech language code (e.g. en, es, hi, te)"),
@@ -208,18 +264,20 @@ async def transcribe_audio_payload(
         if len(audio_bytes) > 25 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="Uploaded audio file exceeds maximum allowed size (25 MB).")
 
-        result = default_transcription_service.transcribe_bytes(
-            audio_bytes=audio_bytes,
-            filename_hint=file.filename or "audio.webm",
-            language=language,
-            transcript_hint=transcript_hint
-        )
+        check_ai_quota(current_user.id, feature="transcribe_audio")
+        with acquire_ai_slot(current_user.id):
+            result = default_transcription_service.transcribe_bytes(
+                audio_bytes=audio_bytes,
+                filename_hint=file.filename or "audio.webm",
+                language=language,
+                transcript_hint=transcript_hint
+            )
         return TranscribeAudioResponse(**result)
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         logger.exception("Audio transcription failed")
-        raise HTTPException(status_code=500, detail=f"Audio transcription failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Audio transcription failed.")
 
 
 
@@ -383,11 +441,17 @@ def export_interview_report(
 
     if format.lower() == "html":
         from fastapi.responses import HTMLResponse
+        safe_role = html.escape(str(interview.role or ""))
+        safe_name = html.escape(str(current_user.name or ""))
+        safe_email = html.escape(str(current_user.email or ""))
+        safe_date = html.escape(str(report_data["date"]))
+        safe_diff = html.escape(str(interview.difficulty or ""))
+        safe_summary = html.escape(str(interview.feedback_summary or "Session completed successfully."))
         html_content = f"""<!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8">
-    <title>Interview Performance Report - {interview.role}</title>
+    <title>Interview Performance Report - {safe_role}</title>
     <style>
         body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; margin: 40px; color: #1e293b; line-height: 1.5; }}
         .header {{ border-bottom: 2px solid #059669; padding-bottom: 15px; margin-bottom: 25px; }}
@@ -403,21 +467,21 @@ def export_interview_report(
 <body>
     <div class="header">
         <h1>Interview Performance Audit</h1>
-        <p>Candidate: <strong>{current_user.name}</strong> ({current_user.email}) | Date: {report_data['date']}</p>
-        <p>Target Role: <strong>{interview.role}</strong> ({interview.difficulty})</p>
+        <p>Candidate: <strong>{safe_name}</strong> ({safe_email}) | Date: {safe_date}</p>
+        <p>Target Role: <strong>{safe_role}</strong> ({safe_diff})</p>
     </div>
-    <div class="score">Score: {interview.overall_score}/100 <span class="badge">{'PASSED' if interview.passed else 'NEEDS WORK'}</span></div>
+    <div class="score">Score: {int(interview.overall_score or 0)}/100 <span class="badge">{'PASSED' if interview.passed else 'NEEDS WORK'}</span></div>
     <h3>Rubric Dimensions</h3>
     <div class="grid">
-        <div class="card"><h4>Technical Knowledge</h4><p>{rubrics.get('technicalKnowledge', interview.overall_score)}/100</p></div>
-        <div class="card"><h4>STAR Communication</h4><p>{rubrics.get('communicationSTAR', interview.overall_score)}/100</p></div>
-        <div class="card"><h4>Problem Solving</h4><p>{rubrics.get('problemSolving', interview.overall_score)}/100</p></div>
-        <div class="card"><h4>System Design</h4><p>{rubrics.get('systemDesign', interview.overall_score)}/100</p></div>
-        <div class="card"><h4>Confidence & Delivery</h4><p>{rubrics.get('confidenceDelivery', interview.overall_score)}/100</p></div>
+        <div class="card"><h4>Technical Knowledge</h4><p>{html.escape(str(rubrics.get('technicalKnowledge', interview.overall_score)))}/100</p></div>
+        <div class="card"><h4>STAR Communication</h4><p>{html.escape(str(rubrics.get('communicationSTAR', interview.overall_score)))}/100</p></div>
+        <div class="card"><h4>Problem Solving</h4><p>{html.escape(str(rubrics.get('problemSolving', interview.overall_score)))}/100</p></div>
+        <div class="card"><h4>System Design</h4><p>{html.escape(str(rubrics.get('systemDesign', interview.overall_score)))}/100</p></div>
+        <div class="card"><h4>Confidence & Delivery</h4><p>{html.escape(str(rubrics.get('confidenceDelivery', interview.overall_score)))}/100</p></div>
     </div>
     <div class="summary">
         <h3>Executive Assessment</h3>
-        <p>{interview.feedback_summary or 'Session completed successfully.'}</p>
+        <p>{safe_summary}</p>
     </div>
 </body>
 </html>"""

@@ -402,8 +402,12 @@ def complete_github_repo_connect(
 
     try:
         encrypted_tok = encrypt_secret(gh_access_token)
-    except RuntimeError as enc_err:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(enc_err))
+    except RuntimeError:
+        logger.error("TOKEN_ENCRYPTION_KEY is missing or invalid in production configuration.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Server token encryption is not configured securely.",
+        )
 
     now = _utc_now()
     conn = db.query(GitHubConnection).filter(GitHubConnection.user_id == current_user.id).first()
@@ -630,7 +634,7 @@ def get_github_repository_detail(
 @router.post(
     "/repos/analyze-batch",
     response_model=GitHubJobResponse,
-    dependencies=[Depends(enforce_rate_limit(max_requests=6, window_seconds=60, prefix="gh_analyze_batch"))],
+    dependencies=[Depends(enforce_rate_limit(max_requests=6, window_seconds=60, prefix="gh_analyze_batch", per_user=True))],
 )
 def analyze_repositories_batch(
     payload: GitHubBatchAnalyzeRequest,
@@ -663,7 +667,7 @@ def analyze_repositories_batch(
 @router.post(
     "/repos/{repo_id}/analyze",
     response_model=GitHubJobResponse,
-    dependencies=[Depends(enforce_rate_limit(max_requests=10, window_seconds=60, prefix="gh_analyze_one"))],
+    dependencies=[Depends(enforce_rate_limit(max_requests=10, window_seconds=60, prefix="gh_analyze_one", per_user=True))],
 )
 def analyze_repository(
     repo_id: str,

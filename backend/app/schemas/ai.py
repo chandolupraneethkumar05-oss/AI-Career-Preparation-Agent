@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, ConfigDict
 
 
 class AskAIRequest(BaseModel):
-    user_id: str = Field(default="user-001", description="Candidate user ID")
+    user_id: Optional[str] = Field(default=None, description="Candidate user ID (derived from auth token)")
     message: str = Field(..., min_length=2, max_length=2000, description="Career or technical question")
     language: Optional[str] = Field(default="en", description="Preferred response language (en, te, hi)")
     topic: Optional[str] = Field(default=None, description="Optional topic hint")

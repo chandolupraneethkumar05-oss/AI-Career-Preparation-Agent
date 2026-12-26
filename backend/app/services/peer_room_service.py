@@ -15,18 +15,49 @@ Features:
 
 import os
 import json
+import hmac
+import hashlib
+import logging
+import secrets
 import uuid
 import time
 import asyncio
-from datetime import datetime, timezone
-from typing import Dict, Any, List, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Dict, Any, List, Optional, Tuple
 from fastapi import WebSocket
 
+from ..core.config import get_runtime_setting
+from ..core.security import hash_token
 from .ai.llm.llm_service import default_llm_service, get_interview_mode_llm_service
+
+logger = logging.getLogger("peer_room")
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return utc_now().isoformat()
+
+
+def _default_room_ttl_seconds() -> int:
+    try:
+        return max(300, int(get_runtime_setting("PEER_ROOM_TTL_SECONDS", "PEER_ROOM_TTL_SECONDS") or 14400))
+    except (TypeError, ValueError):
+        return 14400
+
+
+def sanitize_question_for_candidate(question: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Strips secret interviewer teleprompter rubric/hints before sending to candidates."""
+    if not question:
+        return None
+    return {
+        "id": question.get("id"),
+        "question": question.get("question"),
+        "topic": question.get("topic"),
+        "difficulty": question.get("difficulty"),
+    }
 
 
 # Pre-calibrated question bank fallback for zero-downtime academic reliability
@@ -97,20 +128,33 @@ FALLBACK_QUESTIONS = {
 
 
 class PeerRoom:
-    """Represents an active 2-person collaborative interview room."""
+    """Represents an active 2-person collaborative interview room with ownership & token access control."""
 
-    def __init__(self, room_id: str, role: str, difficulty: str, topic: Optional[str] = None):
+    def __init__(
+        self,
+        room_id: str,
+        role: str,
+        difficulty: str,
+        topic: Optional[str] = None,
+        owner_id: Optional[str] = None,
+        access_token_hash: Optional[str] = None,
+        expires_at: Optional[datetime] = None,
+    ):
         self.room_id = room_id.upper().strip()
         self.role = role
         self.difficulty = difficulty
         self.topic = topic or "General Technical & Behavioral Competencies"
-        self.created_at = utc_now_iso()
+        self.owner_id = owner_id
+        self.access_token_hash = access_token_hash
+        self.created_at_dt = utc_now()
+        self.created_at = self.created_at_dt.isoformat()
+        self.expires_at = expires_at or (self.created_at_dt + timedelta(seconds=_default_room_ttl_seconds()))
         self.status = "waiting"  # "waiting" | "active" | "concluded"
-        
-        # Participants: dict containing user_id, user_name, ws, client_id
+
+        # Participants: dict containing user_id, user_name, ws, client_id, authenticated
         self.interviewer: Optional[Dict[str, Any]] = None
         self.candidate: Optional[Dict[str, Any]] = None
-        
+
         # Collaborative Session State
         self.questions: List[Dict[str, Any]] = []
         self.current_question: Optional[Dict[str, Any]] = None
@@ -119,7 +163,35 @@ class PeerRoom:
         self.final_report: Optional[Dict[str, Any]] = None
         self.shared_code: str = "# Collaborative Sandbox\n# Both participants can type and review code here in real-time.\n\ndef solution():\n    pass\n"
 
-    def to_dict(self) -> Dict[str, Any]:
+    def is_expired(self, now: Optional[datetime] = None) -> bool:
+        if not self.expires_at:
+            return False
+        exp = self.expires_at
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        ref = now or utc_now()
+        return ref >= exp
+
+    def verify_access_token(self, token: Optional[str]) -> bool:
+        if not token or not self.access_token_hash:
+            return False
+        candidate_hash = hash_token(token)
+        return hmac.compare_digest(candidate_hash, self.access_token_hash)
+
+    def can_user_access(self, user_id: Optional[str] = None, room_token: Optional[str] = None) -> bool:
+        if room_token and self.verify_access_token(room_token):
+            return True
+        if user_id and not user_id.startswith("guest_"):
+            if self.owner_id and self.owner_id == user_id:
+                return True
+            if self.interviewer and self.interviewer.get("user_id") == user_id and self.interviewer.get("authenticated"):
+                return True
+            if self.candidate and self.candidate.get("user_id") == user_id and self.candidate.get("authenticated"):
+                return True
+        return False
+
+    def to_dict(self, include_teleprompter: bool = False) -> Dict[str, Any]:
+        q_payload = self.current_question if include_teleprompter else sanitize_question_for_candidate(self.current_question)
         return {
             "room_id": self.room_id,
             "role": self.role,
@@ -127,58 +199,101 @@ class PeerRoom:
             "topic": self.topic,
             "status": self.status,
             "created_at": self.created_at,
+            "expires_at": self.expires_at.isoformat() if self.expires_at else None,
             "has_interviewer": self.interviewer is not None,
             "has_candidate": self.candidate is not None,
             "interviewer_name": self.interviewer.get("user_name") if self.interviewer else None,
             "candidate_name": self.candidate.get("user_name") if self.candidate else None,
             "interviewer_avatar": self.interviewer.get("user_avatar") if self.interviewer else None,
             "candidate_avatar": self.candidate.get("user_avatar") if self.candidate else None,
-            "current_question": self.current_question,
+            "current_question": q_payload,
             "questions_count": len(self.questions),
             "transcript_count": len(self.transcript),
             "has_report": self.final_report is not None,
-            "shared_code": self.shared_code
+            "shared_code": self.shared_code,
         }
 
 
 class PeerRoomService:
-    """Manages active WebRTC peer rooms, signaling, and AI Proctor interactions."""
+    """Manages active WebRTC peer rooms, signaling, persistence, expiry, and AI Proctor interactions."""
 
     def __init__(self):
         self._rooms: Dict[str, PeerRoom] = {}
         self._lock = asyncio.Lock()
 
     def _prune_stale_rooms(self, max_rooms: int = 150):
-        """Evicts stale, concluded, or abandoned rooms to prevent memory leaks."""
-        if len(self._rooms) <= max_rooms:
-            return
-        to_delete = []
-        for rid, r in list(self._rooms.items()):
-            has_sockets = (r.interviewer and r.interviewer.get("ws")) or (r.candidate and r.candidate.get("ws"))
-            if not has_sockets or r.status == "concluded":
-                to_delete.append(rid)
-            if len(self._rooms) - len(to_delete) <= max_rooms:
-                break
-        for rid in to_delete:
+        """Evicts expired, stale, concluded, or abandoned rooms from memory and database."""
+        now = utc_now()
+        expired_ids = [rid for rid, r in list(self._rooms.items()) if r.is_expired(now)]
+        for rid in expired_ids:
             self._rooms.pop(rid, None)
 
+        if len(self._rooms) > max_rooms:
+            to_delete = []
+            for rid, r in list(self._rooms.items()):
+                has_sockets = (r.interviewer and r.interviewer.get("ws")) or (r.candidate and r.candidate.get("ws"))
+                if not has_sockets or r.status == "concluded":
+                    to_delete.append(rid)
+                if len(self._rooms) - len(to_delete) <= max_rooms:
+                    break
+            for rid in to_delete:
+                self._rooms.pop(rid, None)
+
+        # Clean up expired persisted rooms best-effort
+        try:
+            from ..db.database import SessionLocal
+            from ..db.models import PeerRoomSession
+            with SessionLocal() as db:
+                db.query(PeerRoomSession).filter(
+                    PeerRoomSession.expires_at.isnot(None),
+                    PeerRoomSession.expires_at < now,
+                ).delete(synchronize_session=False)
+                db.commit()
+        except Exception:
+            pass
+
     def generate_room_code(self) -> str:
-        """Generates a clean, human-readable 6-character room identifier."""
-        raw = uuid.uuid4().hex[:6].upper()
+        """Generates a high-entropy unpredictable 16-hex room identifier (64 bits)."""
+        raw = secrets.token_hex(8).upper()
         return f"PEER-{raw}"
 
-    async def create_room(self, role: str = "Software Engineer", difficulty: str = "Intermediate", topic: Optional[str] = None) -> PeerRoom:
-        """Creates and registers a new peer interview chamber."""
+    def generate_room_access_token(self) -> str:
+        """Generates a cryptographically random 256-bit room access token."""
+        return secrets.token_urlsafe(32)
+
+    async def create_room(
+        self,
+        role: str = "Software Engineer",
+        difficulty: str = "Intermediate",
+        topic: Optional[str] = None,
+        owner_id: Optional[str] = None,
+        ttl_seconds: Optional[int] = None,
+    ) -> PeerRoom:
+        """Creates and registers a new peer interview chamber with a hashed access token & expiry."""
+        raw_token = self.generate_room_access_token()
+        token_hash = hash_token(raw_token)
+        ttl = ttl_seconds if ttl_seconds is not None else _default_room_ttl_seconds()
+        expires_at = utc_now() + timedelta(seconds=max(60, ttl))
         async with self._lock:
             self._prune_stale_rooms()
             room_id = self.generate_room_code()
-            room = PeerRoom(room_id=room_id, role=role, difficulty=difficulty, topic=topic)
+            room = PeerRoom(
+                room_id=room_id,
+                role=role,
+                difficulty=difficulty,
+                topic=topic,
+                owner_id=owner_id,
+                access_token_hash=token_hash,
+                expires_at=expires_at,
+            )
+            # Transient plaintext token attached solely on creation response, never persisted
+            room._issued_access_token = raw_token  # type: ignore[attr-defined]
             self._rooms[room.room_id] = room
             self._persist_room_sync(room)
             return room
 
     def _persist_room_sync(self, room: PeerRoom):
-        """Persists or updates room state in SQLite for resilience across restarts."""
+        """Persists or updates room state in DB for resilience across restarts."""
         try:
             from ..db.database import SessionLocal
             from ..db.models import PeerRoomSession
@@ -191,6 +306,9 @@ class PeerRoomService:
                         difficulty=room.difficulty,
                         topic=room.topic,
                         status=room.status,
+                        owner_id=room.owner_id,
+                        access_token_hash=room.access_token_hash,
+                        expires_at=room.expires_at,
                         interviewer_id=room.interviewer.get("user_id") if room.interviewer else None,
                         candidate_id=room.candidate.get("user_id") if room.candidate else None,
                         interviewer_name=room.interviewer.get("user_name") if room.interviewer else None,
@@ -200,7 +318,7 @@ class PeerRoomService:
                         transcript_json=json.dumps(room.transcript),
                         interviewer_notes_json=json.dumps(room.interviewer_notes),
                         final_report_json=json.dumps(room.final_report) if room.final_report else None,
-                        shared_code=room.shared_code
+                        shared_code=room.shared_code,
                     )
                     db.add(sess)
                 else:
@@ -208,6 +326,12 @@ class PeerRoomService:
                     sess.role = room.role
                     sess.difficulty = room.difficulty
                     sess.topic = room.topic
+                    if room.owner_id and not sess.owner_id:
+                        sess.owner_id = room.owner_id
+                    if room.access_token_hash and not sess.access_token_hash:
+                        sess.access_token_hash = room.access_token_hash
+                    if room.expires_at:
+                        sess.expires_at = room.expires_at
                     if room.interviewer:
                         sess.interviewer_id = room.interviewer.get("user_id")
                         sess.interviewer_name = room.interviewer.get("user_name")
@@ -222,11 +346,10 @@ class PeerRoomService:
                     sess.shared_code = room.shared_code
                 db.commit()
         except Exception as exc:
-            import logging
-            logging.getLogger("peer_room").warning(f"Could not persist peer room {room.room_id}: {exc}")
+            logger.warning("Could not persist peer room %s: %s", room.room_id, type(exc).__name__)
 
     def _hydrate_room_from_db(self, norm_id: str) -> Optional[PeerRoom]:
-        """Hydrates a PeerRoom from SQLite if evicted or after backend restart."""
+        """Hydrates a PeerRoom from DB if evicted or after backend restart."""
         try:
             from ..db.database import SessionLocal
             from ..db.models import PeerRoomSession
@@ -238,7 +361,10 @@ class PeerRoomService:
                     room_id=sess.id,
                     role=sess.role,
                     difficulty=sess.difficulty,
-                    topic=sess.topic
+                    topic=sess.topic,
+                    owner_id=getattr(sess, "owner_id", None),
+                    access_token_hash=getattr(sess, "access_token_hash", None),
+                    expires_at=getattr(sess, "expires_at", None),
                 )
                 room.status = sess.status
                 room.created_at = sess.created_at.isoformat() if sess.created_at else utc_now_iso()
@@ -250,51 +376,38 @@ class PeerRoomService:
                 room.shared_code = sess.shared_code or room.shared_code
 
                 if sess.interviewer_id or sess.interviewer_name:
+                    iid = sess.interviewer_id or "interviewer"
                     room.interviewer = {
-                        "user_id": sess.interviewer_id or "interviewer",
+                        "user_id": iid,
                         "user_name": sess.interviewer_name or "Interviewer",
                         "client_id": "persisted",
+                        "authenticated": not iid.startswith("guest_"),
                         "ws": None,
-                        "joined_at": room.created_at
+                        "joined_at": room.created_at,
                     }
                 if sess.candidate_id or sess.candidate_name:
+                    cid = sess.candidate_id or "candidate"
                     room.candidate = {
-                        "user_id": sess.candidate_id or "candidate",
+                        "user_id": cid,
                         "user_name": sess.candidate_name or "Candidate",
                         "client_id": "persisted",
+                        "authenticated": not cid.startswith("guest_"),
                         "ws": None,
-                        "joined_at": room.created_at
+                        "joined_at": room.created_at,
                     }
                 self._rooms[room.room_id] = room
                 return room
         except Exception as exc:
-            import logging
-            logging.getLogger("peer_room").warning(f"Could not hydrate room {norm_id} from DB: {exc}")
+            logger.warning("Could not hydrate room %s from DB: %s", norm_id, type(exc).__name__)
             return None
 
     def get_room(self, room_id: str) -> Optional[PeerRoom]:
         if not room_id:
             return None
         norm = room_id.upper().strip()
-        # Direct lookup in memory
         if norm in self._rooms:
             return self._rooms[norm]
-        # Try prefixes in memory
-        if f"PEER-{norm}" in self._rooms:
-            return self._rooms[f"PEER-{norm}"]
-        if f"ROOM-{norm}" in self._rooms:
-            return self._rooms[f"ROOM-{norm}"]
-        clean_raw = norm.replace("PEER-", "").replace("ROOM-", "")
-        for k in (f"PEER-{clean_raw}", f"ROOM-{clean_raw}", clean_raw):
-            if k in self._rooms:
-                return self._rooms[k]
-
-        # Hydrate from database persistence on cache miss / server reboot
-        for candidate_id in (norm, f"PEER-{norm}", f"ROOM-{norm}", f"PEER-{clean_raw}", f"ROOM-{clean_raw}", clean_raw):
-            hydrated = self._hydrate_room_from_db(candidate_id)
-            if hydrated:
-                return hydrated
-        return None
+        return self._hydrate_room_from_db(norm)
 
     async def swap_roles(self, room_id: str) -> Dict[str, Any]:
         """Swaps interviewer and candidate slots for the room."""
@@ -304,6 +417,7 @@ class PeerRoomService:
 
         async with self._lock:
             room.interviewer, room.candidate = room.candidate, room.interviewer
+            self._persist_room_sync(room)
             return {"success": True, "room": room.to_dict()}
 
     async def set_participant_role(self, room_id: str, ws: WebSocket, target_role: str) -> Dict[str, Any]:
@@ -323,7 +437,7 @@ class PeerRoomService:
                     old_int = room.interviewer
                     room.interviewer = room.candidate
                     room.candidate = old_int
-
+            self._persist_room_sync(room)
             return {"success": True, "room": room.to_dict()}
 
     async def register_participant(
@@ -334,82 +448,87 @@ class PeerRoomService:
         user_name: str,
         ws: WebSocket,
         client_id: Optional[str] = None,
-        user_avatar: Optional[str] = None
+        user_avatar: Optional[str] = None,
+        authenticated: bool = False,
     ) -> Dict[str, Any]:
         """
-        Registers a participant into either the 'interviewer' or 'candidate' slot.
-        Uses client_id and active WebSocket identity so multiple tabs on the same machine
-        or login account are seamlessly assigned complementary roles.
+        Atomically registers a participant into either the 'interviewer' or 'candidate' slot.
+        Protected by async lock to avoid concurrent slot-overwrite races.
         """
-        room = self.get_room(room_id)
-        if not room:
-            return {"success": False, "error": "Room not found"}
+        async with self._lock:
+            room = self.get_room(room_id)
+            if not room:
+                return {"success": False, "error": "Room not found"}
 
-        cid = client_id or str(id(ws))
-        assigned_role = client_role
+            cid = client_id or str(id(ws))
+            req_role = "interviewer" if client_role == "interviewer" else "candidate"
+            assigned_role = req_role
 
-        # Check existing slot registrations for this client
-        if room.interviewer and (room.interviewer.get("client_id") == cid or room.interviewer.get("ws") == ws):
-            assigned_role = "interviewer"
-        elif room.candidate and (room.candidate.get("client_id") == cid or room.candidate.get("ws") == ws):
-            assigned_role = "candidate"
-        elif client_role == "interviewer":
-            # If interviewer slot is occupied by an active different socket, assign candidate!
-            if room.interviewer and room.interviewer.get("ws") != ws:
-                assigned_role = "candidate"
-            else:
+            if room.interviewer and (room.interviewer.get("client_id") == cid or room.interviewer.get("ws") == ws):
                 assigned_role = "interviewer"
-        elif client_role == "candidate":
-            # If candidate slot is occupied by an active different socket, assign interviewer!
-            if room.candidate and room.candidate.get("ws") != ws:
-                assigned_role = "interviewer"
-            else:
+            elif room.candidate and (room.candidate.get("client_id") == cid or room.candidate.get("ws") == ws):
                 assigned_role = "candidate"
+            elif req_role == "interviewer":
+                if room.interviewer and room.interviewer.get("ws") and room.interviewer.get("ws") != ws:
+                    if room.candidate and room.candidate.get("ws") and room.candidate.get("ws") != ws:
+                        return {"success": False, "error": "Room is already full."}
+                    assigned_role = "candidate"
+                else:
+                    assigned_role = "interviewer"
+            elif req_role == "candidate":
+                if room.candidate and room.candidate.get("ws") and room.candidate.get("ws") != ws:
+                    if room.interviewer and room.interviewer.get("ws") and room.interviewer.get("ws") != ws:
+                        return {"success": False, "error": "Room is already full."}
+                    assigned_role = "interviewer"
+                else:
+                    assigned_role = "candidate"
 
-        default_avatar = (
-            "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=300"
-            if assigned_role == "interviewer"
-            else "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=300"
-        )
-        participant_info = {
-            "user_id": user_id,
-            "client_id": cid,
-            "user_name": user_name or ("Interviewer" if assigned_role == "interviewer" else "Candidate"),
-            "user_avatar": (user_avatar or default_avatar).strip(),
-            "ws": ws,
-            "joined_at": utc_now_iso()
-        }
+            default_avatar = (
+                "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=300"
+                if assigned_role == "interviewer"
+                else "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=300"
+            )
+            participant_info = {
+                "user_id": user_id,
+                "client_id": cid,
+                "authenticated": bool(authenticated),
+                "user_name": (user_name or ("Interviewer" if assigned_role == "interviewer" else "Candidate"))[:128],
+                "user_avatar": (user_avatar or default_avatar).strip()[:512],
+                "ws": ws,
+                "joined_at": utc_now_iso(),
+            }
 
-        if assigned_role == "interviewer":
-            room.interviewer = participant_info
-        else:
-            room.candidate = participant_info
+            if assigned_role == "interviewer":
+                room.interviewer = participant_info
+            else:
+                room.candidate = participant_info
 
-        if room.interviewer and room.candidate:
-            room.status = "active"
+            if room.interviewer and room.candidate:
+                room.status = "active"
 
-        self._persist_room_sync(room)
+            self._persist_room_sync(room)
 
-        return {
-            "success": True,
-            "assigned_role": assigned_role,
-            "room": room.to_dict()
-        }
+            return {
+                "success": True,
+                "assigned_role": assigned_role,
+                "room": room.to_dict(include_teleprompter=(assigned_role == "interviewer")),
+            }
 
     async def unregister_participant(self, room_id: str, ws: WebSocket):
-        """Safely removes a disconnected participant."""
-        room = self.get_room(room_id)
-        if not room:
-            return
+        """Safely removes a disconnected participant under lock."""
+        async with self._lock:
+            room = self.get_room(room_id)
+            if not room:
+                return
 
-        if room.interviewer and room.interviewer.get("ws") == ws:
-            room.interviewer = None
-        if room.candidate and room.candidate.get("ws") == ws:
-            room.candidate = None
+            if room.interviewer and room.interviewer.get("ws") == ws:
+                room.interviewer = None
+            if room.candidate and room.candidate.get("ws") == ws:
+                room.candidate = None
 
-        if not room.interviewer and not room.candidate:
-            # Mark room idle if both vacated
-            room.status = "waiting"
+            if not room.interviewer and not room.candidate and room.status != "concluded":
+                room.status = "waiting"
+            self._persist_room_sync(room)
 
     # =========================================================================
     # AI Proctor & Teleprompter Synthesis
@@ -702,11 +821,21 @@ Return ONLY JSON without conversational preamble.
 class ReverseInterviewSession:
     """Session state where user acts as the interviewer testing an AI candidate (Alex)."""
 
-    def __init__(self, session_id: str, user_id: str, target_role: str, difficulty: str):
+    def __init__(
+        self,
+        session_id: str,
+        user_id: str,
+        target_role: str,
+        difficulty: str,
+        access_token_hash: Optional[str] = None,
+        expires_at: Optional[datetime] = None,
+    ):
         self.session_id = session_id
         self.user_id = user_id
         self.target_role = target_role
         self.difficulty = difficulty
+        self.access_token_hash = access_token_hash
+        self.expires_at = expires_at or (utc_now() + timedelta(seconds=_default_room_ttl_seconds()))
         self.candidate_name = "Alex Rivera"
         self.candidate_persona = (
             f"Junior-to-Mid level {target_role} applicant. Enthusiastic and knows core principles, "
@@ -718,6 +847,20 @@ class ReverseInterviewSession:
         self.status = "active"
         self.final_evaluation: Optional[Dict[str, Any]] = None
 
+    def is_expired(self, now: Optional[datetime] = None) -> bool:
+        if not self.expires_at:
+            return False
+        exp = self.expires_at if self.expires_at.tzinfo else self.expires_at.replace(tzinfo=timezone.utc)
+        return (now or utc_now()) >= exp
+
+    def verify_access(self, user_id: Optional[str] = None, session_token: Optional[str] = None) -> bool:
+        if session_token and self.access_token_hash:
+            if hmac.compare_digest(hash_token(session_token), self.access_token_hash):
+                return True
+        if user_id and not user_id.startswith("guest_") and self.user_id == user_id:
+            return True
+        return False
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "session_id": self.session_id,
@@ -727,7 +870,8 @@ class ReverseInterviewSession:
             "candidate_persona": self.candidate_persona,
             "turns_count": len(self.turns),
             "status": self.status,
-            "has_evaluation": self.final_evaluation is not None
+            "has_evaluation": self.final_evaluation is not None,
+            "expires_at": self.expires_at.isoformat() if self.expires_at else None,
         }
 
 
@@ -737,16 +881,31 @@ class ReverseInterviewService:
     def __init__(self):
         self._sessions: Dict[str, ReverseInterviewSession] = {}
 
+    def _prune_expired(self, max_sessions: int = 500):
+        now = utc_now()
+        for sid, s in list(self._sessions.items()):
+            if s.is_expired(now):
+                self._sessions.pop(sid, None)
+        if len(self._sessions) > max_sessions:
+            for sid, s in list(self._sessions.items()):
+                if s.status == "concluded":
+                    self._sessions.pop(sid, None)
+                if len(self._sessions) <= max_sessions:
+                    break
+
     def start_session(self, user_id: str, target_role: str = "Software Engineer", difficulty: str = "Intermediate") -> ReverseInterviewSession:
-        session_id = f"rev_{uuid.uuid4().hex[:10]}"
+        self._prune_expired()
+        session_id = f"rev_{secrets.token_hex(8)}"
+        raw_token = secrets.token_urlsafe(32)
         sess = ReverseInterviewSession(
             session_id=session_id,
             user_id=user_id,
             target_role=target_role,
-            difficulty=difficulty
+            difficulty=difficulty,
+            access_token_hash=hash_token(raw_token),
         )
-        
-        # Candidate opening introduction
+        sess._issued_access_token = raw_token  # type: ignore[attr-defined]
+
         greeting = (
             f"Hi! Thank you so much for taking the time to interview me today for the {target_role} position. "
             f"I have a background working with {target_role} core architectures and I'm really excited to dive into any coding, "
@@ -762,7 +921,11 @@ class ReverseInterviewService:
         return sess
 
     def get_session(self, session_id: str) -> Optional[ReverseInterviewSession]:
-        return self._sessions.get(session_id)
+        sess = self._sessions.get(session_id)
+        if sess and sess.is_expired():
+            self._sessions.pop(session_id, None)
+            return None
+        return sess
 
     def candidate_respond(self, session_id: str, user_question_or_hint: str) -> Dict[str, Any]:
         """

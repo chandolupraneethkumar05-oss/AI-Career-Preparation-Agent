@@ -186,3 +186,42 @@ def get_authenticated_user_id(
     A caller must never be allowed to select another candidate.
     """
     return verify_user_ownership(user_id, current_user)
+
+
+def verify_internal_operational_access(
+    x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret"),
+    current_user: Optional[User] = Depends(get_optional_current_user)
+) -> bool:
+    """
+    Guards internal operational, scheduler, and monitoring metrics endpoints.
+    Requires a valid X-Internal-Secret (matching INTERNAL_SCHEDULER_KEY or INTERNAL_SERVICE_KEY)
+    or an authenticated administrator/service account.
+    """
+    import hmac
+    import os
+
+    internal_key = os.getenv("INTERNAL_SCHEDULER_KEY") or os.getenv("INTERNAL_SERVICE_KEY")
+
+    if x_internal_secret:
+        if internal_key and hmac.compare_digest(x_internal_secret, internal_key):
+            return True
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Invalid internal operational secret."
+        )
+
+    if current_user:
+        user_role = (getattr(current_user, "role", "") or "").lower().strip()
+        acct_role = (getattr(current_user, "account_role", "") or "").lower().strip()
+        if user_role in ("admin", "service", "system") or acct_role in ("admin", "service", "system"):
+            return True
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Administrative privileges or internal service secret required."
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication required for internal operational access.",
+        headers={"WWW-Authenticate": "Bearer"}
+    )

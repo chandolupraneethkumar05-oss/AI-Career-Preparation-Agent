@@ -22,6 +22,13 @@ logger = logging.getLogger(__name__)
 from .multilingual_feedback_service import multilingual_feedback_service
 from ..languages import normalize_feedback_language, is_supported_feedback_language
 from .difficulty_profiles import get_difficulty_profile, normalize_difficulty
+from ..usage_guard import (
+    enforce_prompt_budget,
+    get_max_output_tokens,
+    get_provider_timeout_seconds,
+    record_ai_usage,
+)
+from ....core.logging_config import ai_metrics_tracker
 
 
 class NvidiaLLMService:
@@ -77,10 +84,12 @@ class NvidiaLLMService:
             "User-Agent": "CareerPrep-Nvidia/1.0"
         }
 
+        safe_prompt = enforce_prompt_budget(prompt)
+        safe_system = enforce_prompt_budget(system_instruction, max_chars=8000) if system_instruction else None
         messages = []
-        if system_instruction:
-            messages.append({"role": "system", "content": system_instruction})
-        messages.append({"role": "user", "content": prompt})
+        if safe_system:
+            messages.append({"role": "system", "content": safe_system})
+        messages.append({"role": "user", "content": safe_prompt})
 
         candidate_models = [
             "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
@@ -88,6 +97,8 @@ class NvidiaLLMService:
             "nvidia/nemotron-3.5-lightning-30b-a3b",
         ]
         dedup_models = [m for m in dict.fromkeys(candidate_models) if m and str(m).strip()]
+        req_timeout = get_provider_timeout_seconds(15)
+        max_out = get_max_output_tokens()
 
         for model_name in dedup_models:
             payload: Dict[str, Any] = {
@@ -95,7 +106,7 @@ class NvidiaLLMService:
                 "messages": messages,
                 "temperature": temperature,
                 "top_p": 0.7,
-                "max_tokens": 4096,
+                "max_tokens": max_out,
                 "stream": False
             }
             if json_mode:
@@ -110,7 +121,7 @@ class NvidiaLLMService:
                     method="POST"
                 )
 
-                with urllib.request.urlopen(req, timeout=15) as response:
+                with urllib.request.urlopen(req, timeout=req_timeout) as response:
                     if response.status == 200:
                         resp_json = json.loads(response.read().decode("utf-8"))
                         choices = resp_json.get("choices", [])
@@ -118,14 +129,17 @@ class NvidiaLLMService:
                             content = choices[0]["message"].get("content")
                             if content and str(content).strip():
                                 self.model = model_name
+                                record_ai_usage(f"nvidia:{model_name}", safe_prompt, str(content))
                                 return content
             except urllib.error.HTTPError as http_err:
                 logger.warning("NvidiaLLMService HTTP %s on model %s", http_err.code, model_name)
+                ai_metrics_tracker.record_failure(f"nvidia:{model_name}", f"HTTP {http_err.code}")
                 if http_err.code in (401, 403):
                     return None
                 continue
             except Exception as exc:
                 logger.warning("NvidiaLLMService request failed on model %s: %s", model_name, type(exc).__name__)
+                ai_metrics_tracker.record_failure(f"nvidia:{model_name}", type(exc).__name__)
                 continue
 
         return None

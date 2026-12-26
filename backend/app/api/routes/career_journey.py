@@ -3,6 +3,7 @@ Career Journey and Career Readiness API Routes
 AI Career Preparation Agent
 """
 
+import logging
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -14,6 +15,7 @@ from ...services.career_journey_service import get_career_journey_data, get_read
 from ..deps import get_current_user, verify_user_ownership
 
 router = APIRouter(prefix="/career-journey", tags=["Career Journey & Readiness"])
+logger = logging.getLogger("career_journey_routes")
 
 
 @router.get("", response_model=CareerJourneyResponse)
@@ -33,8 +35,9 @@ def get_candidate_career_journey(
         return get_career_journey_data(db, user_id=effective_user_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Internal error processing career journey: {str(exc)}")
+    except Exception:
+        logger.exception("Error processing career journey for user_id=%s", effective_user_id)
+        raise HTTPException(status_code=500, detail="Internal error processing career journey.")
 
 
 @router.get("/readiness", response_model=ReadinessAssessment)
@@ -52,5 +55,6 @@ def get_candidate_readiness_assessment(
         return get_readiness_assessment_only(db, user_id=effective_user_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Internal error evaluating readiness: {str(exc)}")
+    except Exception:
+        logger.exception("Error evaluating readiness for user_id=%s", effective_user_id)
+        raise HTTPException(status_code=500, detail="Internal error evaluating readiness.")

@@ -6,7 +6,7 @@ AI Career Preparation Agent
 import json
 import logging
 import re
-import time
+import threading
 import uuid
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -15,26 +15,71 @@ from typing import Any, Dict, Optional
 # Request Correlation ID Context Variable for async request tracing
 correlation_id_ctx: ContextVar[str] = ContextVar("correlation_id", default="-")
 
-# Sensitive keys to scrub from logs
+_SAFE_REQUEST_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
+
+
+def sanitize_correlation_id(raw_id: Optional[str]) -> str:
+    """Validates inbound X-Request-ID against safe characters/length, else generates UUID4."""
+    if raw_id:
+        candidate = raw_id.strip()
+        if _SAFE_REQUEST_ID_RE.match(candidate):
+            return candidate
+    return str(uuid.uuid4())
+
+
+# Sensitive keys & token formats to scrub from logs
 SENSITIVE_PATTERNS = [
-    re.compile(r"(password|token|secret|api_key|access_token|authorization|bearer)\s*[:=]\s*['\"]?([^'\",\s]+)", re.IGNORECASE),
-    re.compile(r"('password'|'token'|'secret'|'api_key'|'access_token'):\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
-    re.compile(r"(\"password\"|\"token\"|\"secret\"|\"api_key\"|\"access_token\"):\s*\"([^\"]+)\"", re.IGNORECASE)
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE), r"\1***REDACTED***"),
+    (
+        re.compile(
+            r"([?&](?:key|api_key|token|access_token|room_token|reset_token|id_token|code)=)[^&\s'\"]+",
+            re.IGNORECASE,
+        ),
+        r"\1***REDACTED***",
+    ),
+    (
+        re.compile(
+            r"((?:x-api-key|x-internal-secret|x-room-token|x-reverse-session-token|"
+            r"password|new_password|current_password|hashed_password|smtp_password|"
+            r"client_secret|token_encryption_key|secret_key|jwt_secret_key|jwt_secret|"
+            r"access_token|refresh_token|reset_token|room_token|id_token|session_token|"
+            r"api_key|secret|token|authorization|cookie|set-cookie))"
+            r"\s*[:=]\s*['\"]?([^'\",\s}]+)",
+            re.IGNORECASE,
+        ),
+        r"\1=***REDACTED***",
+    ),
+    (
+        re.compile(
+            r"(['\"](?:password|new_password|current_password|hashed_password|smtp_password|"
+            r"client_secret|access_token|refresh_token|reset_token|room_token|id_token|"
+            r"session_token|api_key|secret|token|authorization|cookie|set-cookie)['\"]\s*:\s*)"
+            r"['\"][^'\"]+['\"]",
+            re.IGNORECASE,
+        ),
+        r"\1\"***REDACTED***\"",
+    ),
+    (
+        re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+        "[REDACTED_EMAIL]",
+    ),
 ]
 
 
 def redact_sensitive_data(message: str) -> str:
-    """Scans and masks credentials, passwords, and tokens from log messages."""
-    redacted = message
-    for pattern in SENSITIVE_PATTERNS:
-        redacted = pattern.sub(r"\1=***REDACTED***", redacted)
+    """Scans and masks credentials, passwords, tokens, cookies, API keys, and emails from log messages."""
+    if not message:
+        return message
+    redacted = str(message)
+    for pattern, replacement in SENSITIVE_PATTERNS:
+        redacted = pattern.sub(replacement, redacted)
     return redacted
 
 
 class StructuredJsonFormatter(logging.Formatter):
     """
     Emits single-line JSON log events containing correlation ID, module,
-    log severity, and automatic credential redaction.
+    log severity, and automatic credential/PII redaction.
     """
 
     def format(self, record: logging.LogRecord) -> str:
@@ -48,48 +93,86 @@ class StructuredJsonFormatter(logging.Formatter):
         }
 
         if record.exc_info:
-            log_payload["exception"] = self.formatException(record.exc_info)
+            log_payload["exception"] = redact_sensitive_data(self.formatException(record.exc_info))
 
         # Include custom extra metadata if passed
-        for key in ("event", "method", "path", "status_code", "duration_ms", "provider", "model"):
+        for key in (
+            "event",
+            "method",
+            "path",
+            "status_code",
+            "duration_ms",
+            "provider",
+            "model",
+            "user_id",
+            "error_type",
+        ):
             if hasattr(record, key):
-                log_payload[key] = getattr(record, key)
+                val = getattr(record, key)
+                if isinstance(val, str):
+                    val = redact_sensitive_data(val)
+                log_payload[key] = val
 
         return json.dumps(log_payload)
 
 
 class AIMetricsTracker:
-    """Thread-safe telemetry tracking for AI provider invocations and fallback cascades."""
+    """Thread-safe telemetry tracking for AI provider invocations, tokens, estimated cost, and fallbacks."""
 
     def __init__(self):
+        self._lock = threading.Lock()
         self._total_requests = 0
         self._provider_calls: Dict[str, int] = {}
         self._provider_failures: Dict[str, int] = {}
+        self._provider_tokens_in: Dict[str, int] = {}
+        self._provider_tokens_out: Dict[str, int] = {}
+        self._estimated_cost_usd = 0.0
         self._fallback_count = 0
 
-    def record_call(self, provider: str):
-        self._total_requests += 1
-        self._provider_calls[provider] = self._provider_calls.get(provider, 0) + 1
+    def record_call(
+        self,
+        provider: str,
+        tokens_in: int = 0,
+        tokens_out: int = 0,
+        estimated_cost_usd: float = 0.0,
+    ):
+        with self._lock:
+            self._total_requests += 1
+            self._provider_calls[provider] = self._provider_calls.get(provider, 0) + 1
+            if tokens_in:
+                self._provider_tokens_in[provider] = self._provider_tokens_in.get(provider, 0) + int(tokens_in)
+            if tokens_out:
+                self._provider_tokens_out[provider] = self._provider_tokens_out.get(provider, 0) + int(tokens_out)
+            if estimated_cost_usd:
+                self._estimated_cost_usd += float(estimated_cost_usd)
 
     def record_failure(self, provider: str, error: str):
-        self._provider_failures[provider] = self._provider_failures.get(provider, 0) + 1
+        with self._lock:
+            self._provider_failures[provider] = self._provider_failures.get(provider, 0) + 1
         cid = correlation_id_ctx.get("-")
         logger = logging.getLogger("ai_telemetry")
         logger.warning(
-            f"AI Provider Failure: {provider} failed with {error}",
-            extra={"event": "ai_failure", "provider": provider, "correlation_id": cid}
+            "AI Provider Failure: %s failed with %s",
+            provider,
+            redact_sensitive_data(str(error)),
+            extra={"event": "ai_failure", "provider": provider, "correlation_id": cid},
         )
 
     def record_fallback(self):
-        self._fallback_count += 1
+        with self._lock:
+            self._fallback_count += 1
 
     def get_metrics(self) -> Dict[str, Any]:
-        return {
-            "total_requests": self._total_requests,
-            "provider_calls": dict(self._provider_calls),
-            "provider_failures": dict(self._provider_failures),
-            "fallbacks_invoked": self._fallback_count
-        }
+        with self._lock:
+            return {
+                "total_requests": self._total_requests,
+                "provider_calls": dict(self._provider_calls),
+                "provider_failures": dict(self._provider_failures),
+                "tokens_in": dict(self._provider_tokens_in),
+                "tokens_out": dict(self._provider_tokens_out),
+                "estimated_cost_usd": round(self._estimated_cost_usd, 6),
+                "fallbacks_invoked": self._fallback_count,
+            }
 
 
 ai_metrics_tracker = AIMetricsTracker()

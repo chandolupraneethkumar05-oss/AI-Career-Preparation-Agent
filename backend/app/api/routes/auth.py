@@ -110,6 +110,11 @@ def _issue_session_token(user: User, is_demo: bool = False) -> str:
     }
     if is_demo:
         payload["is_demo"] = True
+        try:
+            ttl_hours = max(1, int(get_runtime_setting("DEMO_SESSION_TTL_HOURS", "DEMO_SESSION_TTL_HOURS") or 24))
+        except (TypeError, ValueError):
+            ttl_hours = 24
+        return create_access_token(payload, expires_delta=timedelta(hours=ttl_hours))
     return create_access_token(payload)
 
 
@@ -273,14 +278,36 @@ def login(
     )
 
 
-@router.post("/demo-login", response_model=TokenResponse)
+@router.post(
+    "/demo-login",
+    response_model=TokenResponse,
+    dependencies=[
+        Depends(
+            enforce_rate_limit(
+                max_requests=10,
+                window_seconds=60,
+                prefix="auth_demo_login",
+                detail_message="Too many demo login attempts. Please wait before trying again.",
+            )
+        )
+    ],
+)
 def login_as_demo(
     db: Session = Depends(get_db),
 ):
     """
-    Fast-track demonstration authentication.
-    Uses strict INSERT-ONLY seeding (never overwrites existing demo credentials or progress).
+    Isolated demonstration authentication (development only).
+    - Explicitly disabled in production environments (HTTP 403).
+    - Disabled unless ENABLE_DEMO_LOGIN=true in non-production environments.
+    - Provisions a fresh, isolated per-session candidate account (never shares one
+      writable demo user across visitors and never grants admin/recruiter privileges).
     """
+    if is_runtime_production():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo login is disabled in production environments.",
+        )
+
     enable_demo = _parse_bool(get_runtime_setting("ENABLE_DEMO_LOGIN", "ENABLE_DEMO_LOGIN"), True)
     if not enable_demo:
         raise HTTPException(
@@ -288,35 +315,50 @@ def login_as_demo(
             detail="Demo login is disabled on this server instance.",
         )
 
-    DEMO_USER_ID = "user-001"
-    user = db.query(User).filter(User.id == DEMO_USER_ID).first()
+    demo_user_id = f"demo_{uuid.uuid4().hex[:12]}"
+    demo_email = f"{demo_user_id}@demo.local"
+    user = User(
+        id=demo_user_id,
+        email=demo_email,
+        name="Demo Candidate",
+        hashed_password=None,
+        role="Machine Learning Engineer",
+        account_role=ROLE_CANDIDATE,
+        auth_provider="demo",
+        target_role="Machine Learning Engineer",
+        token_version=1,
+        xp=0,
+        level=1,
+        streak=0,
+        longest_streak=0,
+    )
+    db.add(user)
+    profile = Profile(
+        user_id=demo_user_id,
+        bio="Isolated demonstration session for exploring mock interviews, radar charts, and ATS scanning.",
+        target_company="AI Enterprises",
+        experience_level="Entry to Mid Level",
+        resume_headline="Machine Learning & Software Engineer",
+        feedback_language="en",
+    )
+    db.add(profile)
+    reminder = ReminderPreference(
+        user_id=demo_user_id,
+        enabled=False,
+        email=demo_email,
+        preferred_time="19:00",
+        timezone="UTC",
+        target_role="Machine Learning Engineer",
+    )
+    db.add(reminder)
+    db.commit()
+    db.refresh(user)
 
-    if not user:
-        user = User(
-            id=DEMO_USER_ID,
-            email="candidate@example.com",
-            name="Alex Rivera",
-            hashed_password=hash_password("DemoCandidate123!"),
-            role="Machine Learning Engineer",
-            account_role=ROLE_CANDIDATE,
-            target_role="Machine Learning Engineer",
-            token_version=1,
-            xp=0,
-            level=1,
-            streak=0,
-            longest_streak=0,
+    if _effective_account_role(user) != ROLE_CANDIDATE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo accounts cannot hold privileged roles.",
         )
-        db.add(user)
-        profile = Profile(
-            user_id=DEMO_USER_ID,
-            bio="Demonstration profile for exploring mock interviews, radar charts, and ATS scanning.",
-            target_company="AI Enterprises",
-            experience_level="Entry to Mid Level",
-            resume_headline="Machine Learning & Software Engineer",
-        )
-        db.add(profile)
-        db.commit()
-        db.refresh(user)
 
     token = _issue_session_token(user, is_demo=True)
 
@@ -577,7 +619,10 @@ def reset_password(
     )
 
 
-@router.post("/change-password")
+@router.post(
+    "/change-password",
+    dependencies=[Depends(enforce_rate_limit(max_requests=5, window_seconds=60, prefix="auth_change_pw", per_user=True))],
+)
 def change_password(
     request: ChangePasswordRequest,
     authorization: Optional[str] = Header(None),
@@ -783,7 +828,8 @@ def list_auth_providers():
     """Reports active authentication providers configured on the backend."""
     google_client_id = _resolve_google_client_id()
     client_id, client_secret, _ = _resolve_github_oauth_config()
-    enable_demo = _parse_bool(get_runtime_setting("ENABLE_DEMO_LOGIN", "ENABLE_DEMO_LOGIN"), True)
+    is_prod = is_runtime_production()
+    enable_demo = (not is_prod) and _parse_bool(get_runtime_setting("ENABLE_DEMO_LOGIN", "ENABLE_DEMO_LOGIN"), True)
     return AuthProvidersResponse(
         email=True,
         google=bool(google_client_id),

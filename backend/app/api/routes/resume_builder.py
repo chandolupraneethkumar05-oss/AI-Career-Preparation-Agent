@@ -207,10 +207,10 @@ def compile_raw_text(
     try:
         validated = ResumeContentSchema.model_validate(content)
         content_dict = validated.model_dump()
-    except Exception as exc:
+    except Exception:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Invalid resume content structure: {str(exc)}"
+            detail="Invalid resume content structure.",
         )
 
     compiled = resume_builder_service.compile_draft_to_plain_text(

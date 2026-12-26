@@ -14,6 +14,9 @@ sqlalchemy>=2.0.0
 alembic>=1.13.0
 httpx>=0.27.0
 
+# Distributed Rate Limiting & Cache
+redis>=5.0.0
+
 # Authentication & Cryptographic Security
 bcrypt>=4.0.0
 cryptography>=42.0.0

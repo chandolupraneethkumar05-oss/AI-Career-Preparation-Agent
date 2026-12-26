@@ -3,6 +3,7 @@ Weekly AI Career Report API Routes
 AI Career Preparation Agent
 """
 
+import logging
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -21,6 +22,7 @@ from ...services.weekly_report_service import (
 from ..deps import get_current_user, verify_user_ownership
 
 router = APIRouter(prefix="/reports/weekly", tags=["Weekly AI Career Report"])
+logger = logging.getLogger("weekly_reports_routes")
 
 
 @router.get("", response_model=WeeklyReportResponse)
@@ -39,8 +41,9 @@ def get_current_weekly_report(
         return generate_weekly_report(db, user_id=effective_user_id, force_regenerate=False)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Internal error compiling weekly report: {str(exc)}")
+    except Exception:
+        logger.exception("Error compiling weekly report for user_id=%s", effective_user_id)
+        raise HTTPException(status_code=500, detail="Internal error compiling weekly report.")
 
 
 @router.post("/generate", response_model=WeeklyReportResponse)
@@ -57,8 +60,9 @@ def force_generate_weekly_report(
         return generate_weekly_report(db, user_id=effective_user_id, force_regenerate=True)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Internal error generating weekly report: {str(exc)}")
+    except Exception:
+        logger.exception("Error generating weekly report for user_id=%s", effective_user_id)
+        raise HTTPException(status_code=500, detail="Internal error generating weekly report.")
 
 
 @router.get("/history", response_model=List[WeeklyReportHistoryItem])
@@ -73,8 +77,9 @@ def list_weekly_report_history(
     effective_user_id = verify_user_ownership(user_id, current_user)
     try:
         return get_weekly_report_history(db, user_id=effective_user_id)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Internal error retrieving report history: {str(exc)}")
+    except Exception:
+        logger.exception("Error retrieving weekly report history for user_id=%s", effective_user_id)
+        raise HTTPException(status_code=500, detail="Internal error retrieving report history.")
 
 
 @router.get("/{report_id}", response_model=WeeklyReportResponse)
@@ -92,5 +97,6 @@ def get_weekly_report_details(
         return get_weekly_report_by_id(db, user_id=effective_user_id, report_id=report_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Internal error fetching report: {str(exc)}")
+    except Exception:
+        logger.exception("Error fetching weekly report %s for user_id=%s", report_id, effective_user_id)
+        raise HTTPException(status_code=500, detail="Internal error fetching report.")

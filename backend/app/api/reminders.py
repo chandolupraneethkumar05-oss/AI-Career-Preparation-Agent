@@ -23,48 +23,16 @@ from ..schemas.reminder import (
 )
 from ..services.reminder_service import reminder_service
 from ..services.scheduler import proactive_scheduler
-from .deps import get_current_user, get_optional_current_user, verify_user_ownership
+from .deps import (
+    get_current_user,
+    get_optional_current_user,
+    verify_internal_operational_access,
+    verify_user_ownership,
+)
 
 logger = logging.getLogger("reminders_api")
 
 router = APIRouter(prefix="/reminders", tags=["Proactive Reminders"])
-
-
-def verify_internal_operational_access(
-    x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret"),
-    current_user: Optional[User] = Depends(get_optional_current_user)
-) -> bool:
-    """
-    Guards internal background scheduler triggers and status endpoints.
-    Requires a valid internal service secret (X-Internal-Secret matching INTERNAL_SCHEDULER_KEY
-    or INTERNAL_SERVICE_KEY) or an authenticated administrative/service identity (current_user.role == 'admin').
-    Ordinary authenticated candidates without the internal secret are strictly rejected with 403 Forbidden.
-    Unauthenticated callers without the internal secret are rejected with 401 Unauthorized.
-    """
-    internal_key = os.getenv("INTERNAL_SCHEDULER_KEY") or os.getenv("INTERNAL_SERVICE_KEY")
-
-    if x_internal_secret:
-        if internal_key and hmac.compare_digest(x_internal_secret, internal_key):
-            return True
-        raise HTTPException(
-            status_code=403,
-            detail="Forbidden: Invalid internal operational secret."
-        )
-
-    if current_user:
-        user_role = (getattr(current_user, "role", "") or "").lower()
-        if user_role in ["admin", "service", "system"]:
-            return True
-        raise HTTPException(
-            status_code=403,
-            detail="Forbidden: Administrative privileges or internal service secret required."
-        )
-
-    raise HTTPException(
-        status_code=401,
-        detail="Authentication required for internal scheduler operations.",
-        headers={"WWW-Authenticate": "Bearer"}
-    )
 
 
 @router.get("/preferences", response_model=ReminderPreferenceResponse)

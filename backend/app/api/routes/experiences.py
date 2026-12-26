@@ -29,14 +29,19 @@ from ...services.experience_service import (
     get_approved_questions
 )
 from ...services.pii_detection_service import scan_submission_pii, scan_text_pii
-from ..deps import get_current_user, get_optional_current_user, verify_user_ownership
+from ...core.security import enforce_rate_limit
+from ..deps import get_current_user, get_optional_current_user, require_role, verify_user_ownership
 
 logger = logging.getLogger("experiences_router")
 
 router = APIRouter(prefix="/experiences", tags=["Interview Experiences & Questions"])
 
 
-@router.post("", response_model=InterviewExperienceResponse)
+@router.post(
+    "",
+    response_model=InterviewExperienceResponse,
+    dependencies=[Depends(enforce_rate_limit(max_requests=10, window_seconds=3600, prefix="exp_submit", per_user=True))],
+)
 def submit_interview_experience(
     payload: InterviewExperienceCreate,
     current_user: User = Depends(get_current_user),
@@ -49,9 +54,11 @@ def submit_interview_experience(
     """
     try:
         return create_experience(db=db, user_id=current_user.id, payload=payload)
-    except Exception as exc:
-        logger.error(f"Error submitting experience: {exc}")
-        raise HTTPException(status_code=400, detail=str(exc))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception:
+        logger.exception("Error submitting experience")
+        raise HTTPException(status_code=500, detail="Failed to submit interview experience.")
 
 
 @router.get("", response_model=Dict[str, Any])
@@ -124,7 +131,11 @@ def get_my_experiences(
     return get_user_experiences(db=db, user_id=current_user.id)
 
 
-@router.post("/scan-pii", response_model=PIIScanResponse)
+@router.post(
+    "/scan-pii",
+    response_model=PIIScanResponse,
+    dependencies=[Depends(enforce_rate_limit(max_requests=30, window_seconds=60, prefix="exp_scan_pii"))],
+)
 def scan_content_pii(
     payload: PIIScanRequest
 ):
@@ -198,9 +209,11 @@ def update_user_experience(
         return updated
     except PermissionError as pe:
         raise HTTPException(status_code=403, detail=str(pe))
-    except Exception as exc:
-        logger.error(f"Error updating experience: {exc}")
-        raise HTTPException(status_code=400, detail=str(exc))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception:
+        logger.exception("Error updating experience %s", experience_id)
+        raise HTTPException(status_code=500, detail="Failed to update interview experience.")
 
 
 @router.delete("/{experience_id}")
@@ -221,19 +234,20 @@ def delete_user_experience(
         return {"success": True, "message": "Interview experience deleted successfully."}
     except PermissionError as pe:
         raise HTTPException(status_code=403, detail=str(pe))
-    except Exception as exc:
-        logger.error(f"Error deleting experience: {exc}")
-        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception:
+        logger.exception("Error deleting experience %s", experience_id)
+        raise HTTPException(status_code=500, detail="Failed to delete interview experience.")
 
 
 @router.patch("/{experience_id}/moderate", response_model=InterviewExperienceResponse)
 def moderate_candidate_experience(
     experience_id: str,
     payload: ExperienceModerateRequest,
+    _admin_user: User = Depends(require_role(["admin"])),
     db: Session = Depends(get_db)
 ):
     """
-    Moderation endpoint to approve, reject, or reset an experience.
+    Admin-only moderation endpoint to approve, reject, or reset an experience.
     Only APPROVED experiences are retrievable in public browsing and RAG.
     """
     try:
@@ -243,6 +257,6 @@ def moderate_candidate_experience(
         return res
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
-    except Exception as exc:
-        logger.error(f"Error moderating experience: {exc}")
-        raise HTTPException(status_code=500, detail=str(exc))
+    except Exception:
+        logger.exception("Error moderating experience %s", experience_id)
+        raise HTTPException(status_code=500, detail="Failed to moderate interview experience.")

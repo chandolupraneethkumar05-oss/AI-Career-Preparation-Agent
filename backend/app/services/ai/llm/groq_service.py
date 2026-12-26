@@ -22,6 +22,13 @@ logger = logging.getLogger(__name__)
 from .multilingual_feedback_service import multilingual_feedback_service
 from ..languages import normalize_feedback_language, is_supported_feedback_language
 from .difficulty_profiles import get_difficulty_profile, normalize_difficulty
+from ..usage_guard import (
+    enforce_prompt_budget,
+    get_max_output_tokens,
+    get_provider_timeout_seconds,
+    record_ai_usage,
+)
+from ....core.logging_config import ai_metrics_tracker
 
 
 class GroqLLMService:
@@ -65,15 +72,18 @@ class GroqLLMService:
             "User-Agent": "CareerPrep/1.0"
         }
 
+        safe_prompt = enforce_prompt_budget(prompt)
+        safe_system = enforce_prompt_budget(system_instruction, max_chars=8000) if system_instruction else None
         messages = []
-        if system_instruction:
-            messages.append({"role": "system", "content": system_instruction})
-        messages.append({"role": "user", "content": prompt})
+        if safe_system:
+            messages.append({"role": "system", "content": safe_system})
+        messages.append({"role": "user", "content": safe_prompt})
 
         payload: Dict[str, Any] = {
             "model": self.model,
             "messages": messages,
-            "temperature": temperature
+            "temperature": temperature,
+            "max_tokens": get_max_output_tokens(),
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
@@ -85,12 +95,15 @@ class GroqLLMService:
             method="POST"
         )
 
-        with urllib.request.urlopen(req, timeout=20) as response:
+        with urllib.request.urlopen(req, timeout=get_provider_timeout_seconds(15)) as response:
             if response.status == 200:
                 resp_json = json.loads(response.read().decode("utf-8"))
                 choices = resp_json.get("choices", [])
                 if choices and "message" in choices[0]:
-                    return choices[0]["message"].get("content")
+                    content = choices[0]["message"].get("content")
+                    if content:
+                        record_ai_usage(f"groq:{self.model}", safe_prompt, str(content))
+                    return content
         return None
 
     def _call_groq(
@@ -118,12 +131,14 @@ class GroqLLMService:
                         return res
                 except urllib.error.HTTPError as http_err:
                     logger.warning("GroqLLMService key %d HTTP %s on model %s", idx + 1, http_err.code, model_name)
+                    ai_metrics_tracker.record_failure(f"groq:{model_name}", f"HTTP {http_err.code}")
                     self.model = prev_model
                     if http_err.code in (401, 403):
                         break
                     continue
                 except Exception as exc:
                     logger.warning("GroqLLMService key %d failed on model %s: %s", idx + 1, model_name, type(exc).__name__)
+                    ai_metrics_tracker.record_failure(f"groq:{model_name}", type(exc).__name__)
                     self.model = prev_model
                     continue
         return None

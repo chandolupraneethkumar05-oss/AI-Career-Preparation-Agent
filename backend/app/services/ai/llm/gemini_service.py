@@ -20,6 +20,13 @@ logger = logging.getLogger(__name__)
 from .multilingual_feedback_service import multilingual_feedback_service
 from ..languages import normalize_feedback_language, is_supported_feedback_language
 from .difficulty_profiles import get_difficulty_profile, normalize_difficulty
+from ..usage_guard import (
+    enforce_prompt_budget,
+    get_max_output_tokens,
+    get_provider_timeout_seconds,
+    record_ai_usage,
+)
+from ....core.logging_config import ai_metrics_tracker
 
 
 class GeminiLLMService:
@@ -58,25 +65,30 @@ class GeminiLLMService:
         if not self.api_key:
             return None
 
+        safe_prompt = enforce_prompt_budget(prompt)
+        safe_system = enforce_prompt_budget(system_instruction, max_chars=8000) if system_instruction else None
+        max_out = get_max_output_tokens()
+        req_timeout = get_provider_timeout_seconds(15)
+
         payload: Dict[str, Any] = {
             "contents": [
                 {
-                    "parts": [{"text": prompt}]
+                    "parts": [{"text": safe_prompt}]
                 }
             ],
             "generationConfig": {
                 "temperature": temperature,
                 "topP": 0.95,
-                "maxOutputTokens": 2048
+                "maxOutputTokens": max_out,
             }
         }
 
         if json_mode:
             payload["generationConfig"]["responseMimeType"] = "application/json"
 
-        if system_instruction:
+        if safe_system:
             payload["systemInstruction"] = {
-                "parts": [{"text": system_instruction}]
+                "parts": [{"text": safe_system}]
             }
 
         candidate_models = [
@@ -88,23 +100,21 @@ class GeminiLLMService:
         ]
         dedup_models = [m for m in dict.fromkeys(candidate_models) if m and str(m).strip()]
 
-        payload["generationConfig"]["maxOutputTokens"] = max(
-            int(payload["generationConfig"].get("maxOutputTokens") or 2048),
-            4096,
-        )
-
         for model_name in dedup_models:
-            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={self.api_key}"
+            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
             try:
                 req_data = json.dumps(payload).encode("utf-8")
                 req = urllib.request.Request(
                     endpoint,
                     data=req_data,
-                    headers={"Content-Type": "application/json"},
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-goog-api-key": self.api_key.strip(),
+                    },
                     method="POST"
                 )
 
-                with urllib.request.urlopen(req, timeout=20) as response:
+                with urllib.request.urlopen(req, timeout=req_timeout) as response:
                     if response.status == 200:
                         resp_json = json.loads(response.read().decode("utf-8"))
                         candidates = resp_json.get("candidates", [])
@@ -112,14 +122,18 @@ class GeminiLLMService:
                             parts = candidates[0]["content"].get("parts", [])
                             if parts and "text" in parts[0]:
                                 self.model = model_name  # Pin successful model
-                                return parts[0]["text"]
+                                out_text = parts[0]["text"]
+                                record_ai_usage(f"gemini:{model_name}", safe_prompt, out_text)
+                                return out_text
             except urllib.error.HTTPError as http_err:
                 logger.warning("GeminiLLMService HTTP %s on model %s", http_err.code, model_name)
+                ai_metrics_tracker.record_failure(f"gemini:{model_name}", f"HTTP {http_err.code}")
                 if http_err.code in (401, 403):
                     return None
                 continue  # Try next candidate model
             except Exception as exc:
                 logger.warning("GeminiLLMService call failed on model %s: %s", model_name, type(exc).__name__)
+                ai_metrics_tracker.record_failure(f"gemini:{model_name}", type(exc).__name__)
                 continue
 
         return None

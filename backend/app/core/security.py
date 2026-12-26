@@ -26,6 +26,11 @@ from .config import (
     get_runtime_setting,
     is_runtime_production,
 )
+from .rate_limiter import (
+    DistributedRateLimiter,
+    RedisUnavailableError,
+    SlidingWindowRateLimiter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,89 +39,7 @@ ALGORITHM = "HS256"
 DEFAULT_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
 MAX_PASSWORD_BYTES = 72  # Bcrypt algorithmic limit
 
-
-class SlidingWindowRateLimiter:
-    """
-    Thread-safe in-memory sliding window rate limiter with automatic memory cleanup.
-    Prunes expired timestamps, removes inactive keys, and caps maximum tracked entries.
-    """
-
-    def __init__(self, max_entries: int = 10000, cleanup_interval_seconds: float = 60.0):
-        self._lock = threading.Lock()
-        self._history: dict[str, tuple[list[float], float]] = {}
-        self._max_entries = max(1, max_entries)
-        self._cleanup_interval_seconds = max(0.0, cleanup_interval_seconds)
-        self._last_cleanup = time.time()
-
-    def _prune_unlocked(self, now: float) -> int:
-        removed = 0
-        stale_keys = []
-        for k, (times, win) in self._history.items():
-            cutoff = now - win
-            valid = [t for t in times if t > cutoff]
-            if not valid:
-                stale_keys.append(k)
-            elif len(valid) != len(times):
-                self._history[k] = (valid, win)
-        for k in stale_keys:
-            del self._history[k]
-            removed += 1
-        self._last_cleanup = now
-        return removed
-
-    def prune_expired(self, now: Optional[float] = None) -> int:
-        ts = now if now is not None else time.time()
-        with self._lock:
-            return self._prune_unlocked(ts)
-
-    def check(self, key: str, max_requests: int, window_seconds: int) -> tuple[bool, int]:
-        if max_requests <= 0:
-            return False, max(1, int(window_seconds))
-
-        now = time.time()
-        win = float(max(1, window_seconds))
-        cutoff = now - win
-        with self._lock:
-            if (
-                (now - self._last_cleanup) >= self._cleanup_interval_seconds
-                or len(self._history) >= self._max_entries
-            ):
-                self._prune_unlocked(now)
-
-            existing = self._history.get(key)
-            if existing is not None:
-                valid_times = [t for t in existing[0] if t > cutoff]
-            else:
-                valid_times = []
-
-            if len(valid_times) >= max_requests:
-                earliest = valid_times[0]
-                retry_after = max(1, int(earliest + win - now))
-                self._history[key] = (valid_times, win)
-                return False, retry_after
-
-            if key not in self._history and len(self._history) >= self._max_entries:
-                oldest_key = min(
-                    self._history.keys(),
-                    key=lambda k: self._history[k][0][-1] if self._history[k][0] else 0.0,
-                )
-                del self._history[oldest_key]
-
-            valid_times.append(now)
-            self._history[key] = (valid_times, win)
-            return True, 0
-
-    def active_key_count(self) -> int:
-        with self._lock:
-            return len(self._history)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._history.clear()
-            self._last_cleanup = time.time()
-
-
-rate_limiter = SlidingWindowRateLimiter()
+rate_limiter = DistributedRateLimiter(max_fallback_entries=10000)
 
 
 def resolve_client_ip(request: Request) -> str:
@@ -149,15 +72,38 @@ def resolve_client_ip(request: Request) -> str:
     return direct_ip
 
 
+def _extract_verified_subject_for_rate_limit(request: Request) -> Optional[str]:
+    """
+    Best-effort extraction of verified JWT `sub` for per-user rate limiting
+    without rejecting unauthenticated requests on public endpoints.
+    Never trusts unverified/unsigned token claims.
+    """
+    auth_header = request.headers.get("authorization") or ""
+    parts = auth_header.split()
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return None
+    try:
+        claims = decode_access_token(parts[1])
+        if claims and isinstance(claims.get("sub"), str) and claims["sub"].strip():
+            return claims["sub"].strip()
+    except Exception:
+        return None
+    return None
+
+
 def enforce_rate_limit(
     max_requests: int,
     window_seconds: int,
     prefix: str = "general",
     detail_message: Optional[str] = None,
     bypass_in_tests: bool = True,
+    per_user: bool = False,
+    user_max_requests: Optional[int] = None,
+    fail_closed: Optional[bool] = None,
 ):
     """
-    FastAPI dependency factory enforcing sliding-window rate limiting per client IP.
+    FastAPI dependency factory enforcing Redis-backed distributed sliding-window
+    rate limiting per client IP and optionally per authenticated user.
     Returns HTTP 429 Too Many Requests with Retry-After header.
     """
     async def limiter_dependency(request: Request):
@@ -169,14 +115,43 @@ def enforce_rate_limit(
             return
 
         client_ip = resolve_client_ip(request)
-        key = f"{prefix}:{client_ip}"
-        allowed, retry_after = rate_limiter.check(key, max_requests, window_seconds)
-        if not allowed:
-            msg = detail_message or f"Rate limit exceeded. Too many attempts. Please retry in {retry_after} seconds."
+        try:
+            allowed_ip, retry_ip = rate_limiter.check(
+                f"{prefix}:ip:{client_ip}",
+                max_requests,
+                window_seconds,
+                fail_closed=fail_closed,
+            )
+            if not allowed_ip:
+                msg = detail_message or f"Rate limit exceeded. Too many requests. Please retry in {retry_ip} seconds."
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=msg,
+                    headers={"Retry-After": str(retry_ip)},
+                )
+
+            if per_user:
+                user_id = _extract_verified_subject_for_rate_limit(request)
+                if user_id:
+                    u_limit = user_max_requests if user_max_requests is not None else max_requests
+                    allowed_user, retry_user = rate_limiter.check(
+                        f"{prefix}:user:{user_id}",
+                        u_limit,
+                        window_seconds,
+                        fail_closed=fail_closed,
+                    )
+                    if not allowed_user:
+                        msg = detail_message or f"User rate limit exceeded. Please retry in {retry_user} seconds."
+                        raise HTTPException(
+                            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail=msg,
+                            headers={"Retry-After": str(retry_user)},
+                        )
+        except RedisUnavailableError:
             raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=msg,
-                headers={"Retry-After": str(retry_after)},
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Service temporarily unavailable due to rate-limit backend outage. Please retry shortly.",
+                headers={"Retry-After": "5"},
             )
 
     return limiter_dependency

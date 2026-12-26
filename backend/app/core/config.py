@@ -159,16 +159,120 @@ class Settings(BaseModel):
 
     # Demo & Development Security Guardrails
     ENABLE_DEMO_SEEDING: bool = Field(
-        default_factory=lambda: _parse_bool(os.getenv("ENABLE_DEMO_SEEDING"), True)
+        default_factory=lambda: _parse_bool(
+            os.getenv("ENABLE_DEMO_SEEDING"),
+            default=(os.getenv("ENVIRONMENT", os.getenv("APP_ENV", "development")).strip().lower() not in {"production", "prod", "staging"}),
+        )
     )
     ENABLE_DEMO_LOGIN: bool = Field(
-        default_factory=lambda: _parse_bool(os.getenv("ENABLE_DEMO_LOGIN"), True)
+        default_factory=lambda: _parse_bool(
+            os.getenv("ENABLE_DEMO_LOGIN"),
+            default=(os.getenv("ENVIRONMENT", os.getenv("APP_ENV", "development")).strip().lower() not in {"production", "prod", "staging"}),
+        )
+    )
+    DEMO_SESSION_TTL_HOURS: int = Field(
+        default_factory=lambda: max(1, _parse_int(os.getenv("DEMO_SESSION_TTL_HOURS"), 24))
     )
     EXPOSE_DEV_RESET_TOKEN: bool = Field(
         default_factory=lambda: _parse_bool(
             os.getenv("EXPOSE_DEV_RESET_TOKEN", os.getenv("ALLOW_DEV_PASSWORD_RESET_TOKEN")),
             False,
         )
+    )
+
+    # Code Execution Sandbox Configuration
+    SANDBOX_DEFAULT_EXECUTOR: str = Field(
+        default_factory=lambda: os.getenv(
+            "SANDBOX_DEFAULT_EXECUTOR",
+            "docker"
+            if os.getenv("ENVIRONMENT", os.getenv("APP_ENV", "development")).strip().lower() in {"production", "prod", "staging"}
+            else "process",
+        ).strip().lower()
+    )
+    ENABLE_LOCAL_PROCESS_SANDBOX: bool = Field(
+        default_factory=lambda: _parse_bool(
+            os.getenv("ENABLE_LOCAL_PROCESS_SANDBOX"),
+            default=(os.getenv("ENVIRONMENT", os.getenv("APP_ENV", "development")).strip().lower() not in {"production", "prod", "staging"}),
+        )
+    )
+    SANDBOX_DOCKER_IMAGE: str = Field(
+        default_factory=lambda: os.getenv("SANDBOX_DOCKER_IMAGE", "python:3.11-slim").strip() or "python:3.11-slim"
+    )
+    SANDBOX_MAX_TEST_CASES: int = Field(
+        default_factory=lambda: max(1, _parse_int(os.getenv("SANDBOX_MAX_TEST_CASES"), 25))
+    )
+    SANDBOX_MAX_TOTAL_TIMEOUT_SECONDS: float = Field(
+        default_factory=lambda: max(1.0, float(_parse_int(os.getenv("SANDBOX_MAX_TOTAL_TIMEOUT_SECONDS"), 15)))
+    )
+    SANDBOX_MAX_TOTAL_OUTPUT_BYTES: int = Field(
+        default_factory=lambda: max(4096, _parse_int(os.getenv("SANDBOX_MAX_TOTAL_OUTPUT_BYTES"), 131072))
+    )
+    SANDBOX_DOCKER_AVAILABILITY_TTL_SECONDS: float = Field(
+        default_factory=lambda: max(1.0, float(_parse_int(os.getenv("SANDBOX_DOCKER_AVAILABILITY_TTL_SECONDS"), 10)))
+    )
+
+    # Distributed Rate Limiting (Redis)
+    REDIS_URL: str = Field(
+        default_factory=lambda: os.getenv("REDIS_URL", "").strip()
+    )
+    RATE_LIMIT_FAIL_CLOSED: bool = Field(
+        default_factory=lambda: _parse_bool(os.getenv("RATE_LIMIT_FAIL_CLOSED"), False)
+    )
+
+    # AI Resource Protection & Quotas
+    AI_DAILY_REQUEST_QUOTA: int = Field(
+        default_factory=lambda: max(10, _parse_int(os.getenv("AI_DAILY_REQUEST_QUOTA"), 200))
+    )
+    AI_HOURLY_REQUEST_QUOTA: int = Field(
+        default_factory=lambda: max(5, _parse_int(os.getenv("AI_HOURLY_REQUEST_QUOTA"), 60))
+    )
+    AI_MAX_CONCURRENT_PER_USER: int = Field(
+        default_factory=lambda: max(1, _parse_int(os.getenv("AI_MAX_CONCURRENT_PER_USER"), 4))
+    )
+    AI_MAX_PROMPT_CHARS: int = Field(
+        default_factory=lambda: max(2000, _parse_int(os.getenv("AI_MAX_PROMPT_CHARS"), 24000))
+    )
+    AI_PROVIDER_TIMEOUT_SECONDS: int = Field(
+        default_factory=lambda: max(3, _parse_int(os.getenv("AI_PROVIDER_TIMEOUT_SECONDS"), 15))
+    )
+    AI_CASCADE_TOTAL_TIMEOUT_SECONDS: int = Field(
+        default_factory=lambda: max(5, _parse_int(os.getenv("AI_CASCADE_TOTAL_TIMEOUT_SECONDS"), 25))
+    )
+    AI_MAX_OUTPUT_TOKENS: int = Field(
+        default_factory=lambda: max(256, _parse_int(os.getenv("AI_MAX_OUTPUT_TOKENS"), 2048))
+    )
+
+    # Peer Interview Room Lifecycle
+    PEER_ROOM_TTL_SECONDS: int = Field(
+        default_factory=lambda: max(300, _parse_int(os.getenv("PEER_ROOM_TTL_SECONDS"), 14400))
+    )
+
+    # Database Reliability & Pooling
+    DB_POOL_SIZE: int = Field(
+        default_factory=lambda: max(1, _parse_int(os.getenv("DB_POOL_SIZE"), 10))
+    )
+    DB_MAX_OVERFLOW: int = Field(
+        default_factory=lambda: max(0, _parse_int(os.getenv("DB_MAX_OVERFLOW"), 20))
+    )
+    DB_POOL_RECYCLE_SECONDS: int = Field(
+        default_factory=lambda: max(60, _parse_int(os.getenv("DB_POOL_RECYCLE_SECONDS"), 1800))
+    )
+    SQLITE_ENABLE_WAL: bool = Field(
+        default_factory=lambda: _parse_bool(os.getenv("SQLITE_ENABLE_WAL"), True)
+    )
+    AUTO_RUN_ALEMBIC: bool = Field(
+        default_factory=lambda: _parse_bool(os.getenv("AUTO_RUN_ALEMBIC"), False)
+    )
+
+    # Transport Security & CSP
+    ENABLE_HSTS: bool = Field(
+        default_factory=lambda: _parse_bool(os.getenv("ENABLE_HSTS"), False)
+    )
+    HSTS_MAX_AGE_SECONDS: int = Field(
+        default_factory=lambda: max(0, _parse_int(os.getenv("HSTS_MAX_AGE_SECONDS"), 31536000))
+    )
+    CSP_POLICY: str = Field(
+        default_factory=lambda: os.getenv("CSP_POLICY", "").strip()
     )
 
     # Trusted Reverse Proxies
@@ -270,6 +374,26 @@ class Settings(BaseModel):
                     "EXPOSE_DEV_RESET_TOKEN must be False in production environments."
                 )
                 sys.exit(1)
+            if self.ENABLE_DEMO_LOGIN:
+                logger.critical(
+                    "[STARTUP FAILURE] ENABLE_DEMO_LOGIN must be False in production environments."
+                )
+                sys.exit(1)
+            if self.ENABLE_DEMO_SEEDING:
+                logger.critical(
+                    "[STARTUP FAILURE] ENABLE_DEMO_SEEDING must be False in production environments."
+                )
+                sys.exit(1)
+            if self.ENABLE_LOCAL_PROCESS_SANDBOX:
+                logger.critical(
+                    "[STARTUP FAILURE] ENABLE_LOCAL_PROCESS_SANDBOX must be False in production environments."
+                )
+                sys.exit(1)
+            if (self.SANDBOX_DEFAULT_EXECUTOR or "").lower() == "process":
+                logger.critical(
+                    "[STARTUP FAILURE] SANDBOX_DEFAULT_EXECUTOR cannot be 'process' in production environments."
+                )
+                sys.exit(1)
             if "*" in self.TRUSTED_PROXIES:
                 logger.critical(
                     "[STARTUP FAILURE] TRUSTED_PROXIES cannot contain wildcard '*' in production."
@@ -309,6 +433,26 @@ _TRACKED_ENV_KEYS = (
     "PASSWORD_RESET_EXPIRE_MINUTES",
     "ENABLE_DEMO_SEEDING",
     "ENABLE_DEMO_LOGIN",
+    "DEMO_SESSION_TTL_HOURS",
+    "SANDBOX_DEFAULT_EXECUTOR",
+    "ENABLE_LOCAL_PROCESS_SANDBOX",
+    "SANDBOX_DOCKER_IMAGE",
+    "SANDBOX_MAX_TEST_CASES",
+    "SANDBOX_MAX_TOTAL_TIMEOUT_SECONDS",
+    "SANDBOX_MAX_TOTAL_OUTPUT_BYTES",
+    "REDIS_URL",
+    "RATE_LIMIT_FAIL_CLOSED",
+    "AI_DAILY_REQUEST_QUOTA",
+    "AI_HOURLY_REQUEST_QUOTA",
+    "AI_MAX_CONCURRENT_PER_USER",
+    "AI_MAX_PROMPT_CHARS",
+    "AI_PROVIDER_TIMEOUT_SECONDS",
+    "AI_CASCADE_TOTAL_TIMEOUT_SECONDS",
+    "AI_MAX_OUTPUT_TOKENS",
+    "PEER_ROOM_TTL_SECONDS",
+    "ENABLE_HSTS",
+    "HSTS_MAX_AGE_SECONDS",
+    "CSP_POLICY",
     "EXPOSE_DEV_RESET_TOKEN",
     "ALLOW_DEV_PASSWORD_RESET_TOKEN",
     "TRUSTED_PROXIES",

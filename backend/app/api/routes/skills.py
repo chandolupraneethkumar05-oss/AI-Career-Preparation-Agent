@@ -19,6 +19,8 @@ from ...schemas.skill import (
     SkillPrimerVerifyRequest,
     SkillPrimerVerifyResponse,
 )
+from ...core.security import enforce_rate_limit
+from ...services.ai.usage_guard import acquire_ai_slot, check_ai_quota
 from ...services.skill_service import get_all_skills, get_user_skill_profile, upsert_skill_gap
 from ...services.primer_service import get_skill_primer, verify_primer_quiz
 from ...services.ai.llm.llm_service import get_skill_gap_llm_service
@@ -70,8 +72,18 @@ def update_skill_gap(
     return SkillGapResponse.model_validate(gap)
 
 
-@router.get("/ai-analysis")
-@router.post("/ai-analysis")
+@router.get(
+    "/ai-analysis",
+    dependencies=[
+        Depends(enforce_rate_limit(max_requests=10, window_seconds=60, prefix="skills_ai_analysis", per_user=True, user_max_requests=6))
+    ],
+)
+@router.post(
+    "/ai-analysis",
+    dependencies=[
+        Depends(enforce_rate_limit(max_requests=10, window_seconds=60, prefix="skills_ai_analysis", per_user=True, user_max_requests=6))
+    ],
+)
 def generate_ai_skill_gap_analysis(
     user_id: Optional[str] = Query(None, description="Candidate User ID"),
     current_user: User = Depends(get_current_user),
@@ -82,6 +94,7 @@ def generate_ai_skill_gap_analysis(
     powered by the dedicated SKILL_GAP_API_KEY LLM service.
     """
     effective_user_id = verify_user_ownership(user_id, current_user)
+    check_ai_quota(effective_user_id, feature="skill_gap_analysis")
     profile = get_user_skill_profile(db, user_id=effective_user_id)
     raw_gaps = getattr(profile, "top_skill_gaps", None) or getattr(profile, "skill_gaps", []) or []
     gaps_summary = []
@@ -120,11 +133,12 @@ Provide an executive skill gap analysis and remediation plan. Return STRICTLY JS
     system_instruction = "You are a Principal Engineering Coach guiding high-impact technical remediation."
     
     try:
-        if hasattr(llm, "generate_with_meta"):
-            raw, used_provider = llm.generate_with_meta(prompt=prompt, system_instruction=system_instruction, temperature=0.2)
-        else:
-            raw = llm.generate(prompt=prompt, system_instruction=system_instruction, temperature=0.2)
-            used_provider = llm.__class__.__name__
+        with acquire_ai_slot(effective_user_id):
+            if hasattr(llm, "generate_with_meta"):
+                raw, used_provider = llm.generate_with_meta(prompt=prompt, system_instruction=system_instruction, temperature=0.2)
+            else:
+                raw = llm.generate(prompt=prompt, system_instruction=system_instruction, temperature=0.2)
+                used_provider = llm.__class__.__name__
         if raw and "{" in raw and "}" in raw and not raw.startswith("Local Grounded Engine"):
             cleaned = raw.strip()
             if cleaned.startswith("```json"):
@@ -172,7 +186,11 @@ Provide an executive skill gap analysis and remediation plan. Return STRICTLY JS
     }
 
 
-@router.get("/primer/{skill_name}", response_model=SkillPrimerResponse)
+@router.get(
+    "/primer/{skill_name}",
+    response_model=SkillPrimerResponse,
+    dependencies=[Depends(enforce_rate_limit(max_requests=20, window_seconds=60, prefix="skills_primer", per_user=True))],
+)
 def get_primer_endpoint(
     skill_name: str,
     target_role: Optional[str] = Query("Software Engineer"),

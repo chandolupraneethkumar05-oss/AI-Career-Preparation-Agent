@@ -206,8 +206,8 @@ class DocumentResumeExtractor(BaseResumeExtractor):
         try:
             stream = io.BytesIO(file_bytes)
             doc = fitz.open(stream=stream, filetype="pdf")
-        except Exception as exc:
-            raise ResumeExtractionError(f"Failed to open PDF document: {str(exc)}", "CORRUPT_PDF")
+        except Exception:
+            raise ResumeExtractionError("Failed to open PDF document. The file may be corrupted or encrypted.", "CORRUPT_PDF")
 
         pages_text = []
         try:
@@ -216,8 +216,8 @@ class DocumentResumeExtractor(BaseResumeExtractor):
                 page_text = page.get_text("text") or ""
                 if page_text.strip():
                     pages_text.append(page_text)
-        except Exception as exc:
-            raise ResumeExtractionError(f"Error reading PDF page contents: {str(exc)}", "PDF_READ_ERROR")
+        except Exception:
+            raise ResumeExtractionError("Error reading PDF page contents.", "PDF_READ_ERROR")
         finally:
             doc.close()
 
@@ -230,8 +230,8 @@ class DocumentResumeExtractor(BaseResumeExtractor):
         try:
             stream = io.BytesIO(file_bytes)
             doc = docx.Document(stream)
-        except Exception as exc:
-            raise ResumeExtractionError(f"Failed to parse DOCX document: {str(exc)}", "CORRUPT_DOCX")
+        except Exception:
+            raise ResumeExtractionError("Failed to parse DOCX document. The file may be corrupted.", "CORRUPT_DOCX")
 
         paragraphs = []
         for p in doc.paragraphs:

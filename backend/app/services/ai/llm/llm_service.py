@@ -1878,10 +1878,24 @@ class OpenAICompatibleLLMService(BaseLLMService):
             "Content-Type": "application/json",
             "User-Agent": "CareerPrep/1.0",
         }
+        from ..usage_guard import (
+            enforce_prompt_budget,
+            get_max_output_tokens,
+            get_provider_timeout_seconds,
+            record_ai_usage,
+        )
+        from ....core.logging_config import ai_metrics_tracker
+
+        safe_messages = [
+            {"role": m.get("role", "user"), "content": enforce_prompt_budget(str(m.get("content", "")))}
+            for m in messages
+        ]
+        eff_timeout = min(int(timeout), get_provider_timeout_seconds(15))
         payload: Dict[str, Any] = {
             "model": self.model,
-            "messages": messages,
+            "messages": safe_messages,
             "temperature": temperature,
+            "max_tokens": get_max_output_tokens(),
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
@@ -1893,13 +1907,15 @@ class OpenAICompatibleLLMService(BaseLLMService):
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as response:
+            with urllib.request.urlopen(req, timeout=eff_timeout) as response:
                 if response.status == 200:
                     resp_json = json.loads(response.read().decode("utf-8"))
                     choices = resp_json.get("choices", [])
                     if choices and "message" in choices[0]:
                         content = choices[0]["message"].get("content")
                         if content and str(content).strip():
+                            prompt_str = " ".join(m["content"] for m in safe_messages)
+                            record_ai_usage(self._provider_id(), prompt_str, str(content))
                             return str(content)
         except urllib.error.HTTPError as http_err:
             logger.warning(
@@ -1908,6 +1924,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 base,
                 http_err.code,
             )
+            ai_metrics_tracker.record_failure(self._provider_id(), f"HTTP {http_err.code}")
         except Exception as exc:
             logger.warning(
                 "OpenAICompatibleLLMService (%s @ %s) failed: %s",
@@ -1915,6 +1932,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 base,
                 type(exc).__name__,
             )
+            ai_metrics_tracker.record_failure(self._provider_id(), type(exc).__name__)
         return None
 
     def _provider_id(self) -> str:
@@ -2428,7 +2446,16 @@ class CascadingLLMService(BaseLLMService):
         return chain
 
     def generate_with_meta(self, prompt: str, system_instruction: str, temperature: float = 0.3) -> tuple:
-        for s in self._all_services():
+        from ..usage_guard import get_cascade_timeout_seconds
+        from ....core.logging_config import ai_metrics_tracker
+
+        deadline = time.monotonic() + get_cascade_timeout_seconds()
+        services = self._all_services()
+        for idx, s in enumerate(services):
+            if idx > 0 and time.monotonic() >= deadline:
+                logger.warning("CascadingLLM total timeout budget reached; falling back locally.")
+                ai_metrics_tracker.record_fallback()
+                break
             try:
                 if isinstance(s, CascadingLLMService):
                     res, label = s.generate_with_meta(prompt, system_instruction, temperature)
@@ -2437,12 +2464,15 @@ class CascadingLLMService(BaseLLMService):
                     label = self._service_label(s)
                 if res and len(res.strip()) > 2 and not res.startswith("Local Grounded Engine"):
                     self.last_provider_used = label
+                    if idx > 0:
+                        ai_metrics_tracker.record_fallback()
                     return res, label
             except Exception as e:
-                logger.warning("CascadingLLM: %s generate failed: %s", type(s).__name__, e)
-        last = self._all_services()[-1]
+                logger.warning("CascadingLLM: %s generate failed: %s", type(s).__name__, type(e).__name__)
+        last = services[-1]
         label = self._service_label(last)
         self.last_provider_used = label
+        ai_metrics_tracker.record_fallback()
         return last.generate(prompt, system_instruction, temperature), label
 
     def generate(self, prompt: str, system_instruction: str, temperature: float = 0.3) -> str:

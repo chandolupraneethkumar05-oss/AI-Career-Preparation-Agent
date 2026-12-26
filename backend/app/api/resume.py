@@ -3,10 +3,12 @@ Resume & ATS Analysis API Endpoints
 AI Career Preparation Agent
 """
 
+import logging
 from typing import Optional, List
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends, Query, status
 from sqlalchemy.orm import Session
 
+from ..core.security import enforce_rate_limit
 from ..db.database import get_db
 from ..db.models import User, ResumeAnalysis
 from ..schemas.resume import (
@@ -14,14 +16,22 @@ from ..schemas.resume import (
     ResumeHistoryResponse,
     ResumeRecalculateRequest
 )
+from ..services.ai.usage_guard import acquire_ai_slot, check_ai_quota
 from ..services.resume_extractor import ResumeExtractionError
 from ..services.resume_analysis_service import resume_analysis_service
 from .deps import get_current_user, verify_user_ownership
 
+logger = logging.getLogger("resume_routes")
 router = APIRouter(prefix="/resume", tags=["Resume & ATS Analysis"])
 
 
-@router.post("/analyze", response_model=ResumeAnalysisResponse)
+@router.post(
+    "/analyze",
+    response_model=ResumeAnalysisResponse,
+    dependencies=[
+        Depends(enforce_rate_limit(max_requests=10, window_seconds=60, prefix="resume_analyze", per_user=True, user_max_requests=6))
+    ],
+)
 async def analyze_resume(
     file: Optional[UploadFile] = File(None),
     rawText: Optional[str] = Form(None),
@@ -52,8 +62,9 @@ async def analyze_resume(
         filename = file.filename or "uploaded_resume.pdf"
         try:
             file_bytes = await file.read()
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Failed to read uploaded file: {str(exc)}")
+        except Exception:
+            logger.exception("Failed to read uploaded resume file")
+            raise HTTPException(status_code=400, detail="Failed to read uploaded file.")
     elif rawText:
         text_content = rawText.strip()
         if not text_content:
@@ -63,23 +74,34 @@ async def analyze_resume(
     else:
         raise HTTPException(status_code=400, detail="Please upload a PDF or DOCX file, or provide resume text.")
 
+    check_ai_quota(effective_user_id, feature="resume_analyze")
     try:
-        result = resume_analysis_service.analyze_resume_document(
-            file_bytes=file_bytes,
-            filename=filename,
-            target_role=effective_role,
-            job_description=effective_job_desc,
-            user_id=effective_user_id,
-            db=db
-        )
+        with acquire_ai_slot(effective_user_id):
+            result = resume_analysis_service.analyze_resume_document(
+                file_bytes=file_bytes,
+                filename=filename,
+                target_role=effective_role,
+                job_description=effective_job_desc,
+                user_id=effective_user_id,
+                db=db
+            )
         return result
+    except HTTPException:
+        raise
     except ResumeExtractionError as ext_err:
         raise HTTPException(status_code=400, detail=ext_err.message)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Error analyzing resume: {str(exc)}")
+    except Exception:
+        logger.exception("Error analyzing resume for user_id=%s", effective_user_id)
+        raise HTTPException(status_code=500, detail="Error analyzing resume document.")
 
 
-@router.post("/recalculate", response_model=ResumeAnalysisResponse)
+@router.post(
+    "/recalculate",
+    response_model=ResumeAnalysisResponse,
+    dependencies=[
+        Depends(enforce_rate_limit(max_requests=15, window_seconds=60, prefix="resume_recalc", per_user=True, user_max_requests=10))
+    ],
+)
 def recalculate_resume_for_role(
     payload: ResumeRecalculateRequest,
     current_user: User = Depends(get_current_user),

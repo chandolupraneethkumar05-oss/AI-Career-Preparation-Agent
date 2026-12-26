@@ -21,7 +21,7 @@ class DailyChallengeResponse(BaseModel):
 
 class ChallengeSubmitRequest(BaseModel):
     challenge_id: str
-    user_answer: str = Field(..., min_length=10)
+    user_answer: str = Field(..., min_length=10, max_length=8000)
     topic: Optional[str] = None
     target_role: Optional[str] = "Machine Learning Engineer"
 

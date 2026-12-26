@@ -204,7 +204,7 @@ class LocalTranscriptionService(TranscriptionService):
                 "duration_seconds": 0.0,
                 "word_count": 0,
                 "words": [],
-                "source": f"error: {str(e)}"
+                "source": "transcription_error"
             }
         finally:
             if temp_path and os.path.exists(temp_path):
