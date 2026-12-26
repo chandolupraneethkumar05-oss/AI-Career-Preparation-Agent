@@ -251,9 +251,12 @@ class TestMultilingualAIFeedback(unittest.TestCase):
 
     def test_05_profile_persistence(self):
         """Verify updating feedback_language updates database profile."""
+        from fastapi import Response
+
         # 1. Update to Telugu
         update_candidate_profile(
             update_data=ProfileUpdate(feedback_language="te"),
+            response=Response(),
             user_id=self.user_id,
             current_user=self.test_user,
             db=self.db
@@ -264,6 +267,7 @@ class TestMultilingualAIFeedback(unittest.TestCase):
         # 2. Update to Hindi
         update_candidate_profile(
             update_data=ProfileUpdate(feedback_language="hi"),
+            response=Response(),
             user_id=self.user_id,
             current_user=self.test_user,
             db=self.db
@@ -274,6 +278,7 @@ class TestMultilingualAIFeedback(unittest.TestCase):
         # 3. Invalid code normalizes to English
         update_candidate_profile(
             update_data=ProfileUpdate(feedback_language="klingon"),
+            response=Response(),
             user_id=self.user_id,
             current_user=self.test_user,
             db=self.db

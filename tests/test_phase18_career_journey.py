@@ -47,7 +47,9 @@ class TestPhase18CareerJourney(unittest.TestCase):
         init_db()
         cls.client = TestClient(app)
         login_res = cls.client.post("/api/auth/demo-login")
-        token = login_res.json()["access_token"]
+        login_data = login_res.json()
+        token = login_data["access_token"]
+        cls.demo_user_id = login_data["user"]["id"]
         cls.auth_headers = {"Authorization": f"Bearer {token}"}
 
     def setUp(self):
@@ -220,18 +222,18 @@ class TestPhase18CareerJourney(unittest.TestCase):
 
     def test_04_career_journey_api_endpoints(self):
         """Validates HTTP endpoints: /api/career-journey and /api/career-journey/readiness."""
-        # 1. Main endpoint
-        resp = self.client.get("/api/career-journey?user_id=user-001", headers=self.auth_headers)
+        # 1. Main endpoint (scoped to isolated per-session demo user)
+        resp = self.client.get(f"/api/career-journey?user_id={self.demo_user_id}", headers=self.auth_headers)
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
-        self.assertEqual(data["user_id"], "user-001")
+        self.assertEqual(data["user_id"], self.demo_user_id)
         self.assertEqual(len(data["milestones"]), 14)
         self.assertIn("readiness", data)
         self.assertIn("stats", data)
         self.assertIn("next_best_action", data)
 
         # 2. Readiness endpoint
-        resp_readiness = self.client.get("/api/career-journey/readiness?user_id=user-001", headers=self.auth_headers)
+        resp_readiness = self.client.get(f"/api/career-journey/readiness?user_id={self.demo_user_id}", headers=self.auth_headers)
         self.assertEqual(resp_readiness.status_code, 200)
         readiness_data = resp_readiness.json()
         self.assertIn("readiness_band", readiness_data)

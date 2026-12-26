@@ -28,16 +28,18 @@ class TestPhases19To22(unittest.TestCase):
         init_db()
         cls.client = TestClient(app)
         login_res = cls.client.post("/api/auth/demo-login")
-        token = login_res.json()["access_token"]
+        login_data = login_res.json()
+        token = login_data["access_token"]
+        cls.demo_user_id = login_data["user"]["id"]
         cls.auth_headers = {"Authorization": f"Bearer {token}"}
 
     def setUp(self):
         self.db = SessionLocal()
-        u = self.db.query(User).filter(User.id == "user-001").first()
+        u = self.db.query(User).filter(User.id == self.demo_user_id).first()
         if not u:
             u = User(
-                id="user-001",
-                email="candidate@example.com",
+                id=self.demo_user_id,
+                email=f"{self.demo_user_id}@demo.local",
                 name="Candidate",
                 role="AIML Engineer",
                 target_role="Machine Learning Engineer",
@@ -58,7 +60,7 @@ class TestPhases19To22(unittest.TestCase):
 
     def test_get_current_weekly_report(self):
         """Tests retrieval of current week's report."""
-        res = self.client.get("/api/reports/weekly?user_id=user-001", headers=self.auth_headers)
+        res = self.client.get(f"/api/reports/weekly?user_id={self.demo_user_id}", headers=self.auth_headers)
         self.assertEqual(res.status_code, 200, res.text)
         data = res.json()
         self.assertIn("summary", data)
@@ -67,23 +69,23 @@ class TestPhases19To22(unittest.TestCase):
         self.assertIn("coding_performance", data)
         self.assertIn("areas_requiring_attention", data)
         self.assertIn("next_week_priorities", data)
-        self.assertEqual(data["user_id"], "user-001")
+        self.assertEqual(data["user_id"], self.demo_user_id)
         self.assertIsInstance(data["skills_progress"], list)
         self.assertIsInstance(data["areas_requiring_attention"], list)
 
     def test_force_generate_weekly_report(self):
         """Tests force regenerating current week's report."""
-        res = self.client.post("/api/reports/weekly/generate?user_id=user-001", headers=self.auth_headers)
+        res = self.client.post(f"/api/reports/weekly/generate?user_id={self.demo_user_id}", headers=self.auth_headers)
         self.assertEqual(res.status_code, 200, res.text)
         data = res.json()
         self.assertIn("summary", data)
-        self.assertEqual(data["user_id"], "user-001")
+        self.assertEqual(data["user_id"], self.demo_user_id)
 
     def test_weekly_report_history(self):
         """Tests retrieval of historical weekly reports."""
         # Ensure at least one report exists
-        self.client.post("/api/reports/weekly/generate?user_id=user-001", headers=self.auth_headers)
-        res = self.client.get("/api/reports/weekly/history?user_id=user-001", headers=self.auth_headers)
+        self.client.post(f"/api/reports/weekly/generate?user_id={self.demo_user_id}", headers=self.auth_headers)
+        res = self.client.get(f"/api/reports/weekly/history?user_id={self.demo_user_id}", headers=self.auth_headers)
         self.assertEqual(res.status_code, 200, res.text)
         data = res.json()
         self.assertIsInstance(data, list)
@@ -97,10 +99,10 @@ class TestPhases19To22(unittest.TestCase):
 
     def test_get_weekly_goals(self):
         """Tests fetching weekly targets and current progress."""
-        res = self.client.get("/api/goals/weekly?user_id=user-001", headers=self.auth_headers)
+        res = self.client.get(f"/api/goals/weekly?user_id={self.demo_user_id}", headers=self.auth_headers)
         self.assertEqual(res.status_code, 200, res.text)
         data = res.json()
-        self.assertEqual(data["user_id"], "user-001")
+        self.assertEqual(data["user_id"], self.demo_user_id)
         self.assertIn("target_interviews", data)
         self.assertIn("interviews_completed", data)
         self.assertIn("streak_recovery_available", data)
@@ -113,7 +115,7 @@ class TestPhases19To22(unittest.TestCase):
             "target_daily_drills": 6,
             "focus_skill": "MLOps & Fast Inference"
         }
-        res = self.client.put("/api/goals/weekly?user_id=user-001", json=payload, headers=self.auth_headers)
+        res = self.client.put(f"/api/goals/weekly?user_id={self.demo_user_id}", json=payload, headers=self.auth_headers)
         self.assertEqual(res.status_code, 200, res.text)
         data = res.json()
         self.assertEqual(data["target_interviews"], 3)
@@ -124,7 +126,7 @@ class TestPhases19To22(unittest.TestCase):
     def test_streak_recovery_flow(self):
         """Tests streak recovery challenge verification and streak restoration."""
         # Setup candidate with broken streak (e.g. current 0, previous highest 5)
-        u = self.db.query(User).filter(User.id == "user-001").first()
+        u = self.db.query(User).filter(User.id == self.demo_user_id).first()
         u.streak = 0
         u.longest_streak = 5
         u.streak_recovery_used_at = None
@@ -132,7 +134,7 @@ class TestPhases19To22(unittest.TestCase):
 
         # Execute recovery
         res = self.client.post(
-            "/api/goals/streak-recovery?user_id=user-001",
+            f"/api/goals/streak-recovery?user_id={self.demo_user_id}",
             json={"action": "complete_challenge"},
             headers=self.auth_headers
         )
@@ -152,7 +154,7 @@ class TestPhases19To22(unittest.TestCase):
 
     def test_submit_and_get_product_feedback(self):
         """Tests submitting user product feedback and retrieving it."""
-        self.db.query(ProductFeedback).filter(ProductFeedback.user_id == "user-001").delete()
+        self.db.query(ProductFeedback).filter(ProductFeedback.user_id == self.demo_user_id).delete()
         self.db.commit()
 
         payload = {
@@ -161,7 +163,7 @@ class TestPhases19To22(unittest.TestCase):
             "rating": 5,
             "page_context": "/mock-interview"
         }
-        res = self.client.post("/api/feedback?user_id=user-001", json=payload, headers=self.auth_headers)
+        res = self.client.post(f"/api/feedback?user_id={self.demo_user_id}", json=payload, headers=self.auth_headers)
         self.assertEqual(res.status_code, 200, res.text)
         data = res.json()
         self.assertEqual(data["category"], "feature_request")
@@ -169,7 +171,7 @@ class TestPhases19To22(unittest.TestCase):
         self.assertEqual(data["status"], "received")
 
         # Now retrieve submitted feedback
-        res_mine = self.client.get("/api/feedback/mine?user_id=user-001", headers=self.auth_headers)
+        res_mine = self.client.get(f"/api/feedback/mine?user_id={self.demo_user_id}", headers=self.auth_headers)
         self.assertEqual(res_mine.status_code, 200, res_mine.text)
         mine_data = res_mine.json()
         self.assertIsInstance(mine_data, list)

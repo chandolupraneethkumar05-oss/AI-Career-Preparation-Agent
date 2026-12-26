@@ -18,6 +18,18 @@ services:
         generateValue: true
       - key: ENVIRONMENT
         value: production
+      - key: ENABLE_DEMO_LOGIN
+        value: "false"
+      - key: ENABLE_DEMO_SEEDING
+        value: "false"
+      - key: ENABLE_LOCAL_PROCESS_SANDBOX
+        value: "false"
+      - key: SANDBOX_DEFAULT_EXECUTOR
+        value: docker
+      - key: AUTO_RUN_ALEMBIC
+        value: "true"
+      - key: ENABLE_HSTS
+        value: "true"
       - key: EXPOSE_DEV_RESET_TOKEN
         value: "false"
       - key: TRUSTED_PROXIES

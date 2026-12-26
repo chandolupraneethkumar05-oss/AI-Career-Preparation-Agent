@@ -84,13 +84,15 @@ class TestAuthAndTenantIsolation(unittest.TestCase):
         self.assertEqual(demo_res.status_code, 200)
         token = demo_res.json()["access_token"]
 
-        # Authenticated /me
+        # Authenticated /me (per-session isolated demo account)
         res_auth = self.client.get(
             "/api/auth/me",
             headers={"Authorization": f"Bearer {token}"}
         )
         self.assertEqual(res_auth.status_code, 200)
-        self.assertEqual(res_auth.json()["id"], "user-001")
+        demo_user_id = demo_res.json()["user"]["id"]
+        self.assertTrue(demo_user_id.startswith("demo_"))
+        self.assertEqual(res_auth.json()["id"], demo_user_id)
 
     def test_04_unauthenticated_profile_rejected_and_not_auto_provisioned(self):
         """Test requesting profile unauthenticated returns 401, never auto-provisioning."""

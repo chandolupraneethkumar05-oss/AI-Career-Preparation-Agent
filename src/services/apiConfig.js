@@ -13,10 +13,29 @@ export const BACKEND_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/
 import { storageService } from '../utils/storage/storageService';
 
 let demoLoginInFlight = null;
+let demoLoginAvailable = null;
+
+async function isDemoLoginEnabled() {
+  if (demoLoginAvailable !== null) return demoLoginAvailable;
+  try {
+    const res = await fetch(`${API_BASE_URL}/auth/providers`);
+    if (res.ok) {
+      const data = await res.json();
+      demoLoginAvailable = Boolean(data?.demo);
+      return demoLoginAvailable;
+    }
+  } catch {
+    // If providers check fails transiently, avoid caching false permanently
+    return false;
+  }
+  demoLoginAvailable = false;
+  return false;
+}
 
 /**
  * Ensures an active JWT access token is present in storage.
- * If missing, lazily initializes a genuine token via /auth/demo-login.
+ * If missing, lazily initializes an isolated demo session token via /auth/demo-login
+ * ONLY when the backend explicitly advertises demo login as enabled (dev environments).
  */
 export async function ensureAuthToken(force = false) {
   const existingToken = storageService.getToken();
@@ -27,16 +46,32 @@ export async function ensureAuthToken(force = false) {
     return null;
   }
 
+  if (!force && demoLoginAvailable === false) {
+    return null;
+  }
+
   if (demoLoginInFlight) return demoLoginInFlight;
 
   demoLoginInFlight = (async () => {
     try {
+      if (!force) {
+        const enabled = await isDemoLoginEnabled();
+        if (!enabled) {
+          return null;
+        }
+      }
+
       const res = await fetch(`${API_BASE_URL}/auth/demo-login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({})
       });
+      if (res.status === 403) {
+        demoLoginAvailable = false;
+        return null;
+      }
       if (res.ok) {
+        demoLoginAvailable = true;
         const data = await res.json();
         // Guard against overwriting an authenticated session or explicit logout that raced in flight
         const raceToken = storageService.getToken();

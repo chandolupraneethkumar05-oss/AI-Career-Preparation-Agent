@@ -13,6 +13,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=8000 \
     PYTHONPATH=/app:/app/backend \
     DATABASE_URL=sqlite:////app/data/career_agent.db \
+    AUTO_RUN_ALEMBIC=true \
     RECORDINGS_STORAGE_DIR=/app/storage/recordings \
     HF_HOME=/app/.cache/huggingface \
     SENTENCE_TRANSFORMERS_HOME=/app/.cache/sentence_transformers

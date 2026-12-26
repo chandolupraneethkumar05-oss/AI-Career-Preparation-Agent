@@ -122,12 +122,13 @@ export class PeerRoomService {
   /**
    * Initializes the WebSocket signaling channel and binds event handlers.
    */
-  async connect(roomId, role, userName, userId, callbacks = {}, userAvatar = null) {
+  async connect(roomId, role, userName, userId, callbacks = {}, userAvatar = null, roomToken = null) {
     this.roomId = (roomId || '').toUpperCase().trim();
     this.role = role || 'candidate';
     this.userName = userName || (role === 'interviewer' ? 'Interviewer' : 'Candidate');
     this.userId = userId || this.clientId;
     this.userAvatar = userAvatar;
+    this.roomToken = roomToken || null;
     this.callbacks = callbacks;
     this.isPolite = (this.role === 'candidate');
 
@@ -151,7 +152,8 @@ export class PeerRoomService {
             userId: this.userId,
             userAvatar: this.userAvatar,
             clientId: this.clientId,
-            token: token || undefined
+            token: token || undefined,
+            roomToken: this.roomToken || undefined
           }));
           resolve(true);
         };
@@ -485,12 +487,12 @@ export class PeerRoomService {
         break;
 
       case 'role_swapped':
-        this.role = data.yourNewRole;
+        this.role = data.assignedRole || data.yourNewRole || this.role;
         this._emit('roleSwapped', data);
         break;
 
       case 'role_updated':
-        this.role = data.role;
+        this.role = data.assignedRole || data.role || this.role;
         this._emit('roleUpdated', data);
         break;
 
@@ -508,6 +510,10 @@ export class PeerRoomService {
 
       case 'session_concluded':
         this._emit('sessionConcluded', data.report);
+        break;
+
+      case 'error':
+        this._emit('error', { type: 'ws_server_error', message: data.message });
         break;
 
       default:

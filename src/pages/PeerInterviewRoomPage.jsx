@@ -43,6 +43,11 @@ export default function PeerInterviewRoomPage() {
 
   const roleParam = searchParams.get('role') || 'candidate';
   const rawRoomId = (urlRoomId || 'PEER-ROOM1').toUpperCase().trim();
+  const urlRoomToken = searchParams.get('room_token') || searchParams.get('roomToken') || null;
+  if (urlRoomToken) {
+    reverseInterviewApi.setPeerRoomToken(rawRoomId, urlRoomToken);
+  }
+  const activeRoomToken = urlRoomToken || reverseInterviewApi.getPeerRoomToken(rawRoomId);
   const [roomId, setRoomId] = useState(rawRoomId);
   const [assignedRole, setAssignedRole] = useState(roleParam);
   const [_roomInfo, setRoomInfo] = useState(null);
@@ -500,6 +505,7 @@ export default function PeerInterviewRoomPage() {
       }
 
       // 2. Connect signaling WebSocket with full event handlers
+      const roomTokenForConnect = urlRoomToken || reverseInterviewApi.getPeerRoomToken(currentRoomId);
       await peerRoomService.connect(
         currentRoomId,
         roleParam,
@@ -714,7 +720,8 @@ export default function PeerInterviewRoomPage() {
             }
           }
         },
-        user?.avatar || (roleParam === 'interviewer' ? DEFAULT_INTERVIEWER_AVATAR : DEFAULT_CANDIDATE_AVATAR)
+        user?.avatar || (roleParam === 'interviewer' ? DEFAULT_INTERVIEWER_AVATAR : DEFAULT_CANDIDATE_AVATAR),
+        roomTokenForConnect
       );
 
       // Start dual-channel speech recognition
@@ -751,7 +758,7 @@ export default function PeerInterviewRoomPage() {
       }
       peerRoomService.disconnect();
     };
-  }, [urlRoomId, roleParam, user, setupSpeechRecognition, startAudioMixerRecording]);
+  }, [urlRoomId, roleParam, urlRoomToken, user, setupSpeechRecognition, startAudioMixerRecording]);
 
   // Persistent Stream Binder & Re-render Watcher
   useEffect(() => {
@@ -779,7 +786,9 @@ export default function PeerInterviewRoomPage() {
   // Copy Room Link & Code
   const handleCopyLink = () => {
     const oppositeRole = assignedRole === 'interviewer' ? 'candidate' : 'interviewer';
-    const link = `${window.location.origin}/peer-room/${roomId}?role=${oppositeRole}`;
+    const token = activeRoomToken || reverseInterviewApi.getPeerRoomToken(roomId);
+    const tokenParam = token ? `&room_token=${encodeURIComponent(token)}` : '';
+    const link = `${window.location.origin}/peer-room/${roomId}?role=${oppositeRole}${tokenParam}`;
     navigator.clipboard.writeText(link);
     setIsCopiedLink(true);
     setTimeout(() => setIsCopiedLink(false), 2500);
@@ -1000,7 +1009,7 @@ export default function PeerInterviewRoomPage() {
     const pollReport = async () => {
       attempts++;
       try {
-        const res = await reverseInterviewApi.getPeerReport(roomId);
+        const res = await reverseInterviewApi.getPeerReport(roomId, activeRoomToken);
         if (res && (res.report || res.data || res.overall_score)) {
           const report = res.report || res.data || res;
           if (concludeIntervalRef.current) {

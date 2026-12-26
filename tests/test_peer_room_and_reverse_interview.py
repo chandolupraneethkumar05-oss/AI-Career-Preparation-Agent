@@ -30,11 +30,19 @@ def test_peer_room_creation(client):
     assert data["success"] is True
     assert data["room_id"].startswith(("ROOM-", "PEER-"))
     assert data["role"] == "Backend Engineer"
+    assert "room_token" in data and len(data["room_token"]) >= 20
     assert "interviewer_url" in data
     assert "candidate_url" in data
 
-    # Verify retrieval
-    room_res = client.get(f"/api/peer-rooms/{data['room_id']}")
+    # Unauthenticated retrieval without room token must fail closed
+    unauth_res = client.get(f"/api/peer-rooms/{data['room_id']}")
+    assert unauth_res.status_code == 401
+
+    # Verify authorized retrieval using room token header
+    room_res = client.get(
+        f"/api/peer-rooms/{data['room_id']}",
+        headers={"X-Room-Token": data["room_token"]},
+    )
     assert room_res.status_code == 200
     room_data = room_res.json()["room"]
     assert room_data["room_id"] == data["room_id"]
@@ -103,11 +111,21 @@ def test_reverse_mock_interview_flow(client):
     assert start_res.status_code == 200, start_res.text
     data = start_res.json()
     sess_id = data["session"]["session_id"]
+    session_token = data["session_token"]
+    assert session_token
     assert data["opening_turn"]["speaker"] == "candidate"
 
-    # 2. User asks candidate Alex a question
+    # Unauthenticated ask without session_token is rejected
+    unauth_ask = client.post("/api/interviews/reverse/ask", json={
+        "session_id": sess_id,
+        "message": "Unauthorized probe attempt"
+    })
+    assert unauth_ask.status_code == 401
+
+    # 2. User asks candidate Alex a question with valid session_token
     ask_res = client.post("/api/interviews/reverse/ask", json={
         "session_id": sess_id,
+        "session_token": session_token,
         "message": "Can you explain how React's virtual DOM diffing works and how keys prevent unnecessary re-renders?"
     })
     assert ask_res.status_code == 200, ask_res.text
@@ -119,7 +137,8 @@ def test_reverse_mock_interview_flow(client):
 
     # 3. User finishes session and receives leadership evaluation
     finish_res = client.post("/api/interviews/reverse/finish", json={
-        "session_id": sess_id
+        "session_id": sess_id,
+        "session_token": session_token
     })
     assert finish_res.status_code == 200, finish_res.text
     eval_data = finish_res.json()["evaluation"]
@@ -137,7 +156,9 @@ def test_websocket_signaling_peer_exchange(client):
         "role": "Software Engineer",
         "difficulty": "Beginner"
     })
-    room_id = room_res.json()["room_id"]
+    room_data = room_res.json()
+    room_id = room_data["room_id"]
+    room_token = room_data["room_token"]
 
     # Connect Interviewer WebSocket
     with client.websocket_connect(f"/api/ws/peer-room/{room_id}") as ws_interviewer:
@@ -145,7 +166,8 @@ def test_websocket_signaling_peer_exchange(client):
             "type": "join",
             "role": "interviewer",
             "userId": "usr_int_1",
-            "userName": "Lead Interviewer"
+            "userName": "Lead Interviewer",
+            "roomToken": room_token
         })
         resp1 = ws_interviewer.receive_json()
         assert resp1["type"] == "joined"
@@ -157,7 +179,8 @@ def test_websocket_signaling_peer_exchange(client):
                 "type": "join",
                 "role": "candidate",
                 "userId": "usr_cand_2",
-                "userName": "Job Applicant"
+                "userName": "Job Applicant",
+                "roomToken": room_token
             })
             resp2 = ws_candidate.receive_json()
             assert resp2["type"] == "joined"
@@ -211,70 +234,105 @@ def test_peer_room_role_authorization_and_permission_guards(client):
     5. Token authentication derives user identity securely from JWT claims.
     """
     from backend.app.core.security import create_access_token
+    from backend.app.db.database import SessionLocal
+    from backend.app.db.models import User
 
     # 1. Create a room
     room_res = client.post("/api/peer-rooms/create", json={
         "role": "Frontend Engineer",
         "difficulty": "Intermediate"
     })
-    room_id = room_res.json()["room_id"]
+    room_data = room_res.json()
+    room_id = room_data["room_id"]
+    room_token = room_data["room_token"]
 
-    # Generate a genuine JWT token for an authenticated user
-    auth_token = create_access_token({"sub": "usr_verified_auth_42", "name": "Verified Candidate"})
+    # Ensure the verified JWT user exists in DB (revocation/token_version check requires real record)
+    db = SessionLocal()
+    created_user = False
+    try:
+        user = db.query(User).filter(User.id == "usr_verified_auth_42").first()
+        if not user:
+            user = User(
+                id="usr_verified_auth_42",
+                email="verified.peer.42@example.org",
+                name="Verified Candidate",
+                role="Frontend Engineer",
+                target_role="Frontend Engineer",
+                token_version=1,
+            )
+            db.add(user)
+            db.commit()
+            created_user = True
+        auth_token = create_access_token({"sub": "usr_verified_auth_42", "name": "Verified Candidate", "token_version": user.token_version or 1})
+    finally:
+        db.close()
 
-    with client.websocket_connect(f"/api/ws/peer-room/{room_id}") as ws_interviewer:
-        ws_interviewer.send_json({
-            "type": "join",
-            "role": "interviewer",
-            "userName": "Interviewer Host"
-        })
-        join_int = ws_interviewer.receive_json()
-        assert join_int["role"] == "interviewer"
-
-        with client.websocket_connect(f"/api/ws/peer-room/{room_id}") as ws_candidate:
-            # Candidate joins with JWT token
-            ws_candidate.send_json({
+    try:
+        with client.websocket_connect(f"/api/ws/peer-room/{room_id}") as ws_interviewer:
+            ws_interviewer.send_json({
                 "type": "join",
-                "role": "candidate",
-                "token": auth_token,
-                "userId": "spoofed_id_attempt",  # Attempt to spoof client ID
-                "userName": "Verified Candidate"
+                "role": "interviewer",
+                "userName": "Interviewer Host",
+                "roomToken": room_token
             })
-            join_cand = ws_candidate.receive_json()
-            assert join_cand["role"] == "candidate"
+            join_int = ws_interviewer.receive_json()
+            assert join_int["role"] == "interviewer"
 
-            # Flush peer_joined and session_start messages
-            ws_interviewer.receive_json()  # peer_joined
-            ws_interviewer.receive_json()  # initiate_offer
-            ws_candidate.receive_json()    # session_start
-            ws_interviewer.receive_json()  # session_start
+            with client.websocket_connect(f"/api/ws/peer-room/{room_id}") as ws_candidate:
+                # Candidate joins with JWT token + roomToken
+                ws_candidate.send_json({
+                    "type": "join",
+                    "role": "candidate",
+                    "token": auth_token,
+                    "roomToken": room_token,
+                    "userId": "spoofed_id_attempt",  # Attempt to spoof client ID
+                    "userName": "Verified Candidate"
+                })
+                join_cand = ws_candidate.receive_json()
+                assert join_cand["role"] == "candidate"
 
-            # GUARD 1: Candidate attempts to request AI question teleprompter -> DENIED
-            ws_candidate.send_json({"type": "request_ai_question"})
-            cand_err = ws_candidate.receive_json()
-            assert cand_err["type"] == "error"
-            assert "Only the assigned interviewer" in cand_err["message"]
+                # Flush peer_joined and session_start messages
+                ws_interviewer.receive_json()  # peer_joined
+                ws_interviewer.receive_json()  # initiate_offer
+                ws_candidate.receive_json()    # session_start
+                ws_interviewer.receive_json()  # session_start
 
-            # GUARD 2: Candidate attempts to push question -> DENIED
-            ws_candidate.send_json({"type": "push_question_to_candidate"})
-            cand_err2 = ws_candidate.receive_json()
-            assert cand_err2["type"] == "error"
-            assert "Only the assigned interviewer" in cand_err2["message"]
+                # GUARD 1: Candidate attempts to request AI question teleprompter -> DENIED
+                ws_candidate.send_json({"type": "request_ai_question"})
+                cand_err = ws_candidate.receive_json()
+                assert cand_err["type"] == "error"
+                assert "Only the assigned interviewer" in cand_err["message"]
 
-            # GUARD 3: Candidate attempts to submit note -> DENIED
-            ws_candidate.send_json({"type": "submit_note", "note": "Gave myself 5 stars", "rating": 5})
-            cand_err3 = ws_candidate.receive_json()
-            assert cand_err3["type"] == "error"
-            assert "Only the assigned interviewer" in cand_err3["message"]
+                # GUARD 2: Candidate attempts to push question -> DENIED
+                ws_candidate.send_json({"type": "push_question_to_candidate"})
+                cand_err2 = ws_candidate.receive_json()
+                assert cand_err2["type"] == "error"
+                assert "Only the assigned interviewer" in cand_err2["message"]
 
-            # GUARD 4: Candidate attempts to unilaterally swap roles while session is active -> DENIED
-            ws_candidate.send_json({"type": "role_swap"})
-            cand_err4 = ws_candidate.receive_json()
-            assert cand_err4["type"] == "error"
-            assert "strictly locked once the interview session is active" in cand_err4["message"]
+                # GUARD 3: Candidate attempts to submit note -> DENIED
+                ws_candidate.send_json({"type": "submit_note", "note": "Gave myself 5 stars", "rating": 5})
+                cand_err3 = ws_candidate.receive_json()
+                assert cand_err3["type"] == "error"
+                assert "Only the assigned interviewer" in cand_err3["message"]
 
-            # Interviewer note submission succeeds
-            ws_interviewer.send_json({"type": "submit_note", "note": "Candidate demonstrated strong communication", "rating": 4})
-            int_note_resp = ws_interviewer.receive_json()
-            assert int_note_resp["type"] == "note_saved"
-            assert int_note_resp["success"] is True
+                # GUARD 4: Candidate attempts to unilaterally swap roles while session is active -> DENIED
+                ws_candidate.send_json({"type": "role_swap"})
+                cand_err4 = ws_candidate.receive_json()
+                assert cand_err4["type"] == "error"
+                assert "strictly locked once the interview session is active" in cand_err4["message"]
+
+                # Interviewer note submission succeeds
+                ws_interviewer.send_json({"type": "submit_note", "note": "Candidate demonstrated strong communication", "rating": 4})
+                int_note_resp = ws_interviewer.receive_json()
+                assert int_note_resp["type"] == "note_saved"
+                assert int_note_resp["success"] is True
+    finally:
+        if created_user:
+            cleanup_db = SessionLocal()
+            try:
+                u = cleanup_db.query(User).filter(User.id == "usr_verified_auth_42").first()
+                if u:
+                    cleanup_db.delete(u)
+                    cleanup_db.commit()
+            finally:
+                cleanup_db.close()

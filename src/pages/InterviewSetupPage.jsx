@@ -382,7 +382,8 @@ export default function InterviewSetupPage() {
     if (interviewMode === 'peer_chamber') {
       try {
         const res = await reverseInterviewApi.createPeerRoom(finalRole, difficulty, interviewType);
-        navigate(`/peer-room/${res.room_id}?role=${peerHostRole}`);
+        const tokenParam = res.room_token ? `&room_token=${encodeURIComponent(res.room_token)}` : '';
+        navigate(`/peer-room/${res.room_id}?role=${peerHostRole}${tokenParam}`);
         return;
       } catch (_err) {
         navigate(`/peer-room?role=${peerHostRole}`);
@@ -399,12 +400,36 @@ export default function InterviewSetupPage() {
   };
 
   const handleJoinExistingRoom = () => {
-    if (!joinRoomCode.trim()) return;
-    let clean = joinRoomCode.trim().toUpperCase();
+    const raw = joinRoomCode.trim();
+    if (!raw) return;
+
+    let roomIdPart = raw;
+    let extractedToken = null;
+
+    if (raw.includes('/peer-room/') || raw.includes('?')) {
+      try {
+        const parsed = new URL(raw.startsWith('http') ? raw : `http://local${raw.startsWith('/') ? '' : '/'}${raw}`);
+        const match = parsed.pathname.match(/\/peer-room\/([^/?#]+)/i);
+        if (match && match[1]) {
+          roomIdPart = match[1];
+        } else {
+          roomIdPart = parsed.pathname.replace(/^\/+/, '') || raw.split('?')[0];
+        }
+        extractedToken = parsed.searchParams.get('room_token') || parsed.searchParams.get('roomToken');
+      } catch {
+        roomIdPart = raw.split('?')[0];
+      }
+    }
+
+    let clean = roomIdPart.trim().toUpperCase();
     if (!clean.startsWith('PEER-') && !clean.startsWith('ROOM-')) {
       clean = `PEER-${clean}`;
     }
-    navigate(`/peer-room/${clean}?role=${peerJoinRole}`);
+    if (extractedToken) {
+      reverseInterviewApi.setPeerRoomToken(clean, extractedToken);
+    }
+    const tokenParam = extractedToken ? `&room_token=${encodeURIComponent(extractedToken)}` : '';
+    navigate(`/peer-room/${clean}?role=${peerJoinRole}${tokenParam}`);
   };
 
   // Dropdown options
