@@ -36,10 +36,6 @@ services:
         value: 127.0.0.1,::1
       - key: FRONTEND_URL
         sync: false
-      - key: OPENAI_API_KEY
-        sync: false
-      - key: OPENAI_MODEL
-        value: gpt-4o-mini
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL

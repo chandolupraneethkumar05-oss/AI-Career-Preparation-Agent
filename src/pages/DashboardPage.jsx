@@ -70,7 +70,8 @@ export default function DashboardPage() {
   const userActivities = useMemo(() => activityService.getActivities(), []);
   const calculatedStreak = useMemo(() => activityService.calculateCurrentStreak(userActivities), [userActivities]);
   const hasPracticedToday = useMemo(() => activityService.hasPracticedToday(userActivities), [userActivities]);
-  const streakCount = user?.streak || calculatedStreak || 0;
+  const [liveProgress, setLiveProgress] = useState(null);
+  const streakCount = liveProgress?.current_streak ?? user?.streak ?? calculatedStreak ?? 0;
 
   const [atsData, setAtsData] = useState(() => storageService.getATSResult(user?.id));
   const [liveSkillProfile, setLiveSkillProfile] = useState(() => storageService.getSkillProfile(user?.id));
@@ -108,7 +109,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     let mounted = true;
-    const userId = user?.id || 'user-001';
+    const userId = user?.id || 'usr_candidate';
     recommendationApi.getNextBestAction(userId)
       .then((data) => {
         if (mounted && data) {
@@ -117,6 +118,15 @@ export default function DashboardPage() {
       })
       .catch((err) => {
         if (import.meta.env.DEV) console.debug('[DashboardPage] live recommendation fetch error:', err);
+      });
+    recommendationApi.getDashboardProgress(userId)
+      .then((data) => {
+        if (mounted && data) {
+          setLiveProgress(data);
+        }
+      })
+      .catch((err) => {
+        if (import.meta.env.DEV) console.debug('[DashboardPage] live dashboard progress fetch error:', err);
       });
     return () => { mounted = false; };
   }, [user]);
@@ -256,15 +266,16 @@ export default function DashboardPage() {
 
   const completedHabitsCount = habits.filter(h => h.completed).length;
 
-  // Real Practice Hours
-  const practiceHours = useMemo(() => {
-    const interviewCount = history.length;
-    const challengeCount = userActivities.filter((a) => a.type === 'challenge_completed').length;
-    const totalMinutes = (interviewCount * 15) + (challengeCount * 5);
-    return (totalMinutes / 60).toFixed(1);
-  }, [history, userActivities]);
+  // Real Practice Hours (sourced strictly from backend tracked session/answer/arena durations)
+  const practiceMinutes = Number(liveProgress?.practice_minutes_logged ?? 0);
+  const practiceHoursNum = Number(liveProgress?.practice_hours_logged ?? (practiceMinutes / 60));
+  const practiceHours = practiceHoursNum.toFixed(1);
   const targetHours = 5.0;
-  const practicePercent = Math.min(100, Math.round((parseFloat(practiceHours) / targetHours) * 100));
+  const practicePercent = Math.min(100, Math.round((practiceHoursNum / targetHours) * 100));
+  const practiceHoursDisplay =
+    practiceMinutes > 0 && practiceMinutes < 60
+      ? `${Math.round(practiceMinutes)} min (${practiceHours} / ${targetHours} hrs)`
+      : `${practiceHours} / ${targetHours} hrs`;
 
   // Recent Mock Interviews
   const recentInterviews = useMemo(() => {
@@ -354,7 +365,7 @@ export default function DashboardPage() {
               <span className="animate-flame">
                 <Flame className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
               </span>
-              <span>{streakCount > 0 ? `${streakCount}-Day Practice Streak` : '7-Day Practice Streak'}</span>
+              <span>{streakCount > 0 ? `${streakCount}-Day Practice Streak` : '0-Day Practice Streak'}</span>
             </span>
 
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 shadow-2xs">
@@ -547,7 +558,7 @@ export default function DashboardPage() {
             <div className="space-y-1">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-700 font-medium">Practice Hours Logged</span>
-                <span className="font-bold text-slate-900 font-mono">{practiceHours} / {targetHours} hrs</span>
+                <span className="font-bold text-slate-900 font-mono">{practiceHoursDisplay}</span>
               </div>
               <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
                 <div

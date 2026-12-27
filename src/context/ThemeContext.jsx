@@ -9,7 +9,7 @@ export function ThemeProvider({ children }) {
     try {
       const saved = storageService.getTheme();
       if (saved === 'warm' || saved === 'editorial_scholar') {
-        storageService.saveTheme('white');
+        storageService.setTheme('white');
         return 'white';
       }
       return isValidTheme(saved) ? saved : DEFAULT_THEME;

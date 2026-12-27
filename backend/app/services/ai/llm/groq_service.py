@@ -44,8 +44,11 @@ class GroqLLMService:
         fallback_key: Optional[str] = None,
         model: Optional[str] = None
     ):
-        self.api_key = api_key or os.getenv("GROQ_API_KEY")
-        self.fallback_key = fallback_key or os.getenv("GROQ_API_KEY_FALLBACK")
+        from .llm_service import _is_configured_api_key
+        raw_key = api_key if api_key is not None else os.getenv("GROQ_API_KEY")
+        raw_fb = fallback_key if fallback_key is not None else os.getenv("GROQ_API_KEY_FALLBACK")
+        self.api_key = str(raw_key).strip() if _is_configured_api_key(raw_key) else None
+        self.fallback_key = str(raw_fb).strip() if _is_configured_api_key(raw_fb) else None
         self.model = model or os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         self._fallback_instance = None
 
@@ -95,7 +98,21 @@ class GroqLLMService:
             method="POST"
         )
 
+        t0 = time.perf_counter()
+        logger.info(
+            "LLM request started: provider=groq model=%s",
+            self.model,
+            extra={"event": "llm_request_start", "provider": "groq", "model": self.model},
+        )
         with urllib.request.urlopen(req, timeout=get_provider_timeout_seconds(15)) as response:
+            latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+            logger.info(
+                "LLM request completed: provider=groq model=%s status=%s latency_ms=%s",
+                self.model,
+                response.status,
+                latency_ms,
+                extra={"event": "llm_request_complete", "provider": "groq", "model": self.model, "status_code": response.status, "duration_ms": latency_ms},
+            )
             if response.status == 200:
                 resp_json = json.loads(response.read().decode("utf-8"))
                 choices = resp_json.get("choices", [])
@@ -130,7 +147,12 @@ class GroqLLMService:
                     if res:
                         return res
                 except urllib.error.HTTPError as http_err:
-                    logger.warning("GroqLLMService key %d HTTP %s on model %s", idx + 1, http_err.code, model_name)
+                    err_body = ""
+                    try:
+                        err_body = http_err.read().decode("utf-8", errors="ignore")[:240].replace("\n", " ")
+                    except Exception:
+                        pass
+                    logger.warning("GroqLLMService key %d HTTP %s on model %s: %s", idx + 1, http_err.code, model_name, err_body or "<no body>")
                     ai_metrics_tracker.record_failure(f"groq:{model_name}", f"HTTP {http_err.code}")
                     self.model = prev_model
                     if http_err.code in (401, 403):

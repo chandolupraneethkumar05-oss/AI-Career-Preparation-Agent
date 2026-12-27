@@ -64,18 +64,18 @@ def classify_provider(provider_name: Optional[str]) -> Dict[str, Any]:
 
     # External cloud LLM provider succeeded
     pretty = raw
-    if "openai" in lower:
-        pretty = f"OpenAI API ({raw})"
+    if "groq" in lower:
+        pretty = f"Groq API ({raw})"
     elif "gemini" in lower:
         pretty = f"Google Gemini API ({raw})"
-    elif "groq" in lower:
-        pretty = f"Groq API ({raw})"
     elif "nvidia" in lower:
         pretty = f"NVIDIA NIM API ({raw})"
     elif "xai" in lower or "grok" in lower:
         pretty = f"xAI API ({raw})"
-    elif "huggingface" in lower or "hf" in lower:
+    elif "huggingface" in lower or "hf_" in lower or lower.startswith("hf"):
         pretty = f"Hugging Face API ({raw})"
+    elif "openai" in lower:
+        pretty = f"OpenAI API ({raw})"
 
     return {
         "generation_source": "external_api",

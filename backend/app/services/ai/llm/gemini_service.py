@@ -38,7 +38,9 @@ class GeminiLLMService:
     """
 
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
-        self.api_key = api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        from .llm_service import _is_configured_api_key
+        raw_key = api_key if api_key is not None else (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
+        self.api_key = str(raw_key).strip() if _is_configured_api_key(raw_key) else None
         self.model = model or os.getenv("GEMINI_MODEL", "gemini-3-flash-preview")
         # Lazy fallback instance to prevent cyclic imports
         self._fallback_instance = None
@@ -114,7 +116,21 @@ class GeminiLLMService:
                     method="POST"
                 )
 
+                t0 = time.perf_counter()
+                logger.info(
+                    "LLM request started: provider=gemini model=%s",
+                    model_name,
+                    extra={"event": "llm_request_start", "provider": "gemini", "model": model_name},
+                )
                 with urllib.request.urlopen(req, timeout=req_timeout) as response:
+                    latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+                    logger.info(
+                        "LLM request completed: provider=gemini model=%s status=%s latency_ms=%s",
+                        model_name,
+                        response.status,
+                        latency_ms,
+                        extra={"event": "llm_request_complete", "provider": "gemini", "model": model_name, "status_code": response.status, "duration_ms": latency_ms},
+                    )
                     if response.status == 200:
                         resp_json = json.loads(response.read().decode("utf-8"))
                         candidates = resp_json.get("candidates", [])
@@ -126,7 +142,12 @@ class GeminiLLMService:
                                 record_ai_usage(f"gemini:{model_name}", safe_prompt, out_text)
                                 return out_text
             except urllib.error.HTTPError as http_err:
-                logger.warning("GeminiLLMService HTTP %s on model %s", http_err.code, model_name)
+                err_body = ""
+                try:
+                    err_body = http_err.read().decode("utf-8", errors="ignore")[:240].replace("\n", " ")
+                except Exception:
+                    pass
+                logger.warning("GeminiLLMService HTTP %s on model %s: %s", http_err.code, model_name, err_body or "<no body>")
                 ai_metrics_tracker.record_failure(f"gemini:{model_name}", f"HTTP {http_err.code}")
                 if http_err.code in (401, 403):
                     return None
@@ -238,8 +259,8 @@ Return valid JSON with exactly these fields:
                         "model_provider": f"gemini ({self.model})",
                         "latency_ms": latency
                     }
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("GeminiLLMService generate_grounded_response JSON parse failed: %s", type(exc).__name__)
 
         return self._fallback.generate_grounded_response(query, user_context, retrieved_chunks, language)
 

@@ -128,11 +128,17 @@ class SkillPrimerResponse(BaseModel):
     interview_golden_qa: Dict[str, str]
     verification_quiz: List[PrimerQuizQuestion]
     estimated_read_time: str = "3 mins"
+    generation_source: str = "local_knowledge_base"
+    used_external_api: bool = False
+    is_local_fallback: bool = True
+    provider_label: str = "Local Grounded Primer"
 
 
 class SkillPrimerVerifyRequest(BaseModel):
     user_id: Optional[str] = "user-001"
     answers: Dict[int, int]  # question_id -> selected_option_index
+    target_role: Optional[str] = None
+    difficulty: Optional[str] = None
 
 
 class SkillPrimerVerifyResponse(BaseModel):

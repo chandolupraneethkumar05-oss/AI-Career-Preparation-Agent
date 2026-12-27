@@ -197,6 +197,7 @@ score: isUnattempted || overallScoreVal === 0 ? 0 : Math.min(100, Math.max(0, se
 
   // Exemplar Model Answer state (Stage 3 Talent Shine Feature)
   const [exemplarAnswers, setExemplarAnswers] = useState({});
+  const [exemplarSources, setExemplarSources] = useState({});
   const [loadingExemplars, setLoadingExemplars] = useState({});
   const [expandedExemplars, setExpandedExemplars] = useState({});
   const [copiedExemplarNum, setCopiedExemplarNum] = useState(null);
@@ -204,7 +205,7 @@ score: isUnattempted || overallScoreVal === 0 ? 0 : Math.min(100, Math.max(0, se
   // Accordion state for question-by-question breakdown (first item open by default)
   const [expandedQuestions, setExpandedQuestions] = useState({ 1: true });
 
-  const handleToggleExemplar = async (qNum, questionText, skill) => {
+  const handleToggleExemplar = async (qNum, questionText, skill, questionId = null) => {
     setExpandedExemplars((prev) => ({ ...prev, [qNum]: !prev[qNum] }));
     if (exemplarAnswers[qNum]) return;
 
@@ -215,10 +216,14 @@ score: isUnattempted || overallScoreVal === 0 ? 0 : Math.min(100, Math.max(0, se
         topic: skill || 'Software Engineering',
         difficulty: 'Intermediate',
         targetRole: result.targetRole || 'Software Engineer',
-        interviewType: result.interviewType || 'Technical'
+        interviewType: result.interviewType || 'Technical',
+        userId: user?.id || 'usr_candidate',
+        sessionId: session?.sessionId || null,
+        questionId: questionId || null
       });
       if (resp && resp.quick_answer) {
         setExemplarAnswers((prev) => ({ ...prev, [qNum]: resp.quick_answer }));
+        setExemplarSources((prev) => ({ ...prev, [qNum]: resp.source || 'external_api' }));
       } else {
         setExemplarAnswers((prev) => ({
           ...prev,
@@ -227,6 +232,7 @@ score: isUnattempted || overallScoreVal === 0 ? 0 : Math.min(100, Math.max(0, se
             `2. Technical Trade-Offs: Contrast the standard implementation against alternative patterns (e.g. latency vs consistency, memory overhead vs throughput).\n\n` +
             `3. Empirical Verification: Close with production metrics, boundary edge-cases, and automated monitoring safeguards.`
         }));
+        setExemplarSources((prev) => ({ ...prev, [qNum]: 'local-fallback' }));
       }
     } catch {
       setExemplarAnswers((prev) => ({
@@ -236,6 +242,7 @@ score: isUnattempted || overallScoreVal === 0 ? 0 : Math.min(100, Math.max(0, se
           `2. Technical Trade-Offs: Contrast the standard implementation against alternative patterns (e.g. latency vs consistency, memory overhead vs throughput).\n\n` +
           `3. Empirical Verification: Close with production metrics, boundary edge-cases, and automated monitoring safeguards.`
       }));
+      setExemplarSources((prev) => ({ ...prev, [qNum]: 'local-fallback' }));
     } finally {
       setLoadingExemplars((prev) => ({ ...prev, [qNum]: false }));
     }
@@ -374,6 +381,16 @@ Candidate: ${user?.name || 'Candidate'}
         <div className="p-4 rounded-md bg-[#FDF2E9] border border-[#F0C9B3] text-[#9A421A] text-xs flex items-center gap-2.5 shadow-xs">
           <AlertCircle className="w-4 h-4 text-[#9A421A] shrink-0" />
           <span>{fallbackNotice}</span>
+        </div>
+      )}
+      {!fallbackNotice && session.summaryResult?.evaluator && (
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-medium text-emerald-800">
+          <Sparkles className="w-3 h-3 text-emerald-600" />
+          <span>
+            {session.summaryResult.is_local_fallback
+              ? 'Evaluated via local grounded engine (external LLM unavailable)'
+              : `Final report generated via ${session.summaryResult.evaluator}`}
+          </span>
         </div>
       )}
 
@@ -1332,7 +1349,7 @@ Candidate: ${user?.name || 'Candidate'}
 
                         <button
                           type="button"
-                          onClick={() => handleToggleExemplar(item.num, item.question, item.skill)}
+                          onClick={() => handleToggleExemplar(item.num, item.question, item.skill, item.questionId || item.id)}
                           className="text-xs font-semibold text-[#8C6E54] hover:underline flex items-center gap-1 cursor-pointer"
                         >
                           {isExemplarOpen ? 'Hide Model Answer' : 'Reveal Model Answer'}
@@ -1350,8 +1367,15 @@ Candidate: ${user?.name || 'Candidate'}
                           ) : (
                             <>
                               <p className="whitespace-pre-line text-[13px] text-[#1F1B16]">{exemplarText}</p>
-                              <div className="pt-2 border-t border-[#E5E0D5]/60 flex items-center justify-between text-[11px] text-[#70685E]">
-                                <span>💡 Compare how this model answer structures technical trade-offs and empirical metrics.</span>
+                              <div className="pt-2 border-t border-[#E5E0D5]/60 flex items-center justify-between text-[11px] text-[#70685E] gap-2 flex-wrap">
+                                <span>
+                                  💡 Compare how this model answer structures technical trade-offs and empirical metrics.
+                                  {exemplarSources[item.num] && (
+                                    <span className="ml-2 font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#EAEFF5] text-[#1A365D]">
+                                      {exemplarSources[item.num]}
+                                    </span>
+                                  )}
+                                </span>
                                 <button
                                   type="button"
                                   onClick={() => handleCopyExemplar(item.num, exemplarText)}

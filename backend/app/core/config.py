@@ -239,7 +239,7 @@ class Settings(BaseModel):
         default_factory=lambda: max(5, _parse_int(os.getenv("AI_CASCADE_TOTAL_TIMEOUT_SECONDS"), 25))
     )
     AI_MAX_OUTPUT_TOKENS: int = Field(
-        default_factory=lambda: max(256, _parse_int(os.getenv("AI_MAX_OUTPUT_TOKENS"), 2048))
+        default_factory=lambda: max(256, _parse_int(os.getenv("AI_MAX_OUTPUT_TOKENS"), 4096))
     )
 
     # Peer Interview Room Lifecycle

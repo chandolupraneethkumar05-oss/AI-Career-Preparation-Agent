@@ -95,6 +95,7 @@ export default function MockInterviewPage() {
   const [showRubricFocus, setShowRubricFocus] = useState(true);
   const [showExemplarAnswer, setShowExemplarAnswer] = useState(false);
   const [exemplarAnswerText, setExemplarAnswerText] = useState('');
+  const [exemplarAnswerSource, setExemplarAnswerSource] = useState('');
   const [isLoadingExemplar, setIsLoadingExemplar] = useState(false);
 
   // Per-Question Overall Timer (180 seconds / 3 minutes per question)
@@ -610,6 +611,7 @@ export default function MockInterviewPage() {
       });
       if (resp && resp.quick_answer) {
         setExemplarAnswerText(resp.quick_answer);
+        setExemplarAnswerSource(resp.source || '');
       } else {
         setExemplarAnswerText(
           `Staff-Level Model Response:\n\n` +
@@ -617,6 +619,7 @@ export default function MockInterviewPage() {
           `2. Technical Trade-Offs: Contrast the standard approach with practical alternatives (e.g. latency vs consistency, memory vs CPU overhead).\n\n` +
           `3. Real-World Context: Close by citing concrete production edge-cases or empirical metrics that validate reliability.`
         );
+        setExemplarAnswerSource('local-fallback');
       }
     } catch (err) {
       setExemplarAnswerText(
@@ -625,6 +628,7 @@ export default function MockInterviewPage() {
         `2. Technical Trade-Offs: Contrast the standard approach with practical alternatives (e.g. latency vs consistency, memory vs CPU overhead).\n\n` +
         `3. Real-World Context: Close by citing concrete production edge-cases or empirical metrics that validate reliability.`
       );
+      setExemplarAnswerSource('local-fallback');
     } finally {
       setIsLoadingExemplar(false);
     }
@@ -723,6 +727,7 @@ export default function MockInterviewPage() {
     setAnswerDurationSeconds(0);
     setIsTimerRunning(true);
     setExemplarAnswerText('');
+    setExemplarAnswerSource('');
     setShowExemplarAnswer(false);
     setIsSkipModalOpen(false);
     setIsSkipping(false);
@@ -1559,8 +1564,15 @@ export default function MockInterviewPage() {
                     ) : (
                       <>
                         <p className="whitespace-pre-line text-[13px]">{exemplarAnswerText}</p>
-                        <div className="pt-2 border-t border-[#E5E0D5]/60 flex items-center justify-between text-[11px] text-[#70685E]">
-                          <span>💡 Notice the direct answer, concrete mechanisms, and structured reasoning.</span>
+                        <div className="pt-2 border-t border-[#E5E0D5]/60 flex items-center justify-between text-[11px] text-[#70685E] gap-2 flex-wrap">
+                          <span>
+                            💡 Notice the direct answer, concrete mechanisms, and structured reasoning.
+                            {exemplarAnswerSource && (
+                              <span className="ml-2 font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#EAEFF5] text-[#1A365D]">
+                                {exemplarAnswerSource}
+                              </span>
+                            )}
+                          </span>
                           <button
                             type="button"
                             onClick={() => {

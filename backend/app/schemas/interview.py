@@ -191,6 +191,8 @@ class FinalInterviewReportResponse(BaseModel):
     feedback_summary: str = ""
     feedback_language: str = "en"
     fallback_notice: Optional[str] = None
+    evaluator: Optional[str] = None
+    is_local_fallback: Optional[bool] = None
     questions_completed: Optional[int] = 0
     total_questions: Optional[int] = 5
     started_at: Optional[datetime] = None

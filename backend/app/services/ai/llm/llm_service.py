@@ -1207,6 +1207,7 @@ class LocalGroundedLLMService(BaseLLMService):
                 ),
                 "follow_up_needed": True,
                 "follow_up_reason": f"Candidate gave minimal response; follow up with foundational clarification on {skill}.",
+                "evaluator": "local-grounded-engine",
                 "is_local_fallback": True,
             }
 
@@ -1260,6 +1261,7 @@ class LocalGroundedLLMService(BaseLLMService):
                 ),
                 "follow_up_needed": True,
                 "follow_up_reason": f"Candidate answer diverged from {skill}; redirect back to the core prompt.",
+                "evaluator": "local-grounded-engine",
                 "is_local_fallback": True,
             }
 
@@ -1381,6 +1383,7 @@ class LocalGroundedLLMService(BaseLLMService):
             "feedback": self._localize_feedback(feedback_en, language),
             "follow_up_needed": follow_up_needed,
             "follow_up_reason": follow_up_reason,
+            "evaluator": "local-grounded-engine",
             "is_local_fallback": True,
         }
 
@@ -1907,7 +1910,24 @@ class OpenAICompatibleLLMService(BaseLLMService):
             method="POST",
         )
         try:
+            t0 = time.perf_counter()
+            logger.info(
+                "LLM request started: provider=%s model=%s endpoint=%s",
+                self._provider_id(),
+                self.model,
+                base,
+                extra={"event": "llm_request_start", "provider": self._provider_id(), "model": self.model},
+            )
             with urllib.request.urlopen(req, timeout=eff_timeout) as response:
+                latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+                logger.info(
+                    "LLM request completed: provider=%s model=%s status=%s latency_ms=%s",
+                    self._provider_id(),
+                    self.model,
+                    response.status,
+                    latency_ms,
+                    extra={"event": "llm_request_complete", "provider": self._provider_id(), "model": self.model, "status_code": response.status, "duration_ms": latency_ms},
+                )
                 if response.status == 200:
                     resp_json = json.loads(response.read().decode("utf-8"))
                     choices = resp_json.get("choices", [])
@@ -1918,11 +1938,17 @@ class OpenAICompatibleLLMService(BaseLLMService):
                             record_ai_usage(self._provider_id(), prompt_str, str(content))
                             return str(content)
         except urllib.error.HTTPError as http_err:
+            err_body = ""
+            try:
+                err_body = http_err.read().decode("utf-8", errors="ignore")[:240].replace("\n", " ")
+            except Exception:
+                pass
             logger.warning(
-                "OpenAICompatibleLLMService (%s @ %s) HTTP %s",
+                "OpenAICompatibleLLMService (%s @ %s) HTTP %s: %s",
                 self.model,
                 base,
                 http_err.code,
+                err_body or "<no body>",
             )
             ai_metrics_tracker.record_failure(self._provider_id(), f"HTTP {http_err.code}")
         except Exception as exc:
@@ -2030,9 +2056,10 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     "latency_ms": latency,
                     "is_local_fallback": False,
                 }
-        except Exception:
-            # Safe zero-failure fallback to local grounded service
-            return self._fallback.generate_grounded_response(query, user_context, retrieved_chunks, language)
+        except Exception as exc:
+            logger.warning("OpenAICompatibleLLMService generate_grounded_response failed: %s", type(exc).__name__)
+        # Safe zero-failure fallback to local grounded service
+        return self._fallback.generate_grounded_response(query, user_context, retrieved_chunks, language)
 
     def generate_interview_question(
         self,
@@ -2291,9 +2318,6 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 question, topic, difficulty, interview_type, target_role, career_context, retrieved_chunks, language
             )
         try:
-            from openai import OpenAI
-            client = self._get_client()
-
             context_str = json.dumps({
                 "target_role": target_role,
                 "known_skills": career_context.get("matched_skills", []) if career_context else [],
@@ -2340,8 +2364,8 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     "source": self._provider_id(),
                     "is_local_fallback": False,
                 }
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("OpenAICompatibleLLMService generate_quick_answer failed: %s", type(exc).__name__)
         return self._fallback.generate_quick_answer(
             question, topic, difficulty, interview_type, target_role, career_context, retrieved_chunks, language
         )
@@ -2438,41 +2462,81 @@ class CascadingLLMService(BaseLLMService):
             return f"nvidia ({model})" if model else "nvidia"
         return cls_name
 
+    @staticmethod
+    def _service_identity(service: BaseLLMService) -> tuple:
+        if isinstance(service, LocalGroundedLLMService):
+            return ("local", None, None, None)
+        api_key = (getattr(service, "api_key", None) or "").strip()
+        key_sig = hash(api_key) if api_key else None
+        base = (getattr(service, "base_url", None) or "").rstrip("/").lower() or None
+        model = getattr(service, "model", None)
+        return (service.__class__.__name__, base, model, key_sig)
+
     def _all_services(self) -> List[BaseLLMService]:
-        chain = [self.primary]
-        for fb in self.fallbacks:
-            if fb and fb not in chain:
-                chain.append(fb)
-        return chain
+        raw_chain = [self.primary] + list(self.fallbacks)
+        flattened: List[BaseLLMService] = []
+        locals_found: List[BaseLLMService] = []
+        seen = set()
+
+        def _visit(svc: BaseLLMService) -> None:
+            if svc is None:
+                return
+            if isinstance(svc, CascadingLLMService):
+                _visit(svc.primary)
+                for inner_fb in svc.fallbacks:
+                    _visit(inner_fb)
+                return
+            if isinstance(svc, LocalGroundedLLMService):
+                if not locals_found:
+                    locals_found.append(svc)
+                return
+            ident = self._service_identity(svc)
+            if ident in seen:
+                return
+            seen.add(ident)
+            flattened.append(svc)
+
+        for item in raw_chain:
+            _visit(item)
+        if locals_found:
+            flattened.append(locals_found[0])
+        return flattened
+
+    def _deadline(self) -> float:
+        from ..usage_guard import get_cascade_timeout_seconds
+        return time.monotonic() + get_cascade_timeout_seconds()
+
+    def _record_cascade_fallback(self, feature: str, target_label: str) -> None:
+        from ....core.logging_config import ai_metrics_tracker
+        ai_metrics_tracker.record_fallback()
+        logger.warning(
+            "LLM fallback triggered: feature=%s fallback_provider=%s",
+            feature,
+            target_label,
+            extra={"event": "llm_fallback", "provider": target_label},
+        )
 
     def generate_with_meta(self, prompt: str, system_instruction: str, temperature: float = 0.3) -> tuple:
-        from ..usage_guard import get_cascade_timeout_seconds
-        from ....core.logging_config import ai_metrics_tracker
-
-        deadline = time.monotonic() + get_cascade_timeout_seconds()
+        deadline = self._deadline()
         services = self._all_services()
         for idx, s in enumerate(services):
             if idx > 0 and time.monotonic() >= deadline:
-                logger.warning("CascadingLLM total timeout budget reached; falling back locally.")
-                ai_metrics_tracker.record_fallback()
+                logger.warning("CascadingLLM total timeout budget reached during generate; falling back locally.")
                 break
             try:
-                if isinstance(s, CascadingLLMService):
-                    res, label = s.generate_with_meta(prompt, system_instruction, temperature)
-                else:
-                    res = s.generate(prompt, system_instruction, temperature)
-                    label = self._service_label(s)
-                if res and len(res.strip()) > 2 and not res.startswith("Local Grounded Engine"):
+                res = s.generate(prompt, system_instruction, temperature)
+                label = self._service_label(s)
+                if res and len(res.strip()) > 0 and not res.startswith("Local Grounded Engine"):
                     self.last_provider_used = label
                     if idx > 0:
-                        ai_metrics_tracker.record_fallback()
+                        self._record_cascade_fallback("generate", label)
                     return res, label
             except Exception as e:
                 logger.warning("CascadingLLM: %s generate failed: %s", type(s).__name__, type(e).__name__)
         last = services[-1]
         label = self._service_label(last)
         self.last_provider_used = label
-        ai_metrics_tracker.record_fallback()
+        self._record_cascade_fallback("generate", label)
         return last.generate(prompt, system_instruction, temperature), label
 
     def generate(self, prompt: str, system_instruction: str, temperature: float = 0.3) -> str:
@@ -2500,7 +2564,14 @@ class CascadingLLMService(BaseLLMService):
         retrieved_chunks: List[Dict[str, Any]],
         language: str = "en"
     ) -> Dict[str, Any]:
-        for s in self._all_services():
+        deadline = self._deadline()
+        services = self._all_services()
+        for idx, s in enumerate(services):
+            if isinstance(s, LocalGroundedLLMService):
+                continue
+            if idx > 0 and time.monotonic() >= deadline:
+                logger.warning("CascadingLLM total timeout budget reached during generate_grounded_response; falling back locally.")
+                break
             try:
                 res = s.generate_grounded_response(query, user_context, retrieved_chunks, language)
                 if (
@@ -2509,75 +2580,122 @@ class CascadingLLMService(BaseLLMService):
                     and res.get("answer")
                     and not self._is_local_fallback_result(res)
                 ):
-                    self.last_provider_used = res.get("model_provider") or self._service_label(s)
+                    label = res.get("model_provider") or self._service_label(s)
+                    self.last_provider_used = label
+                    if idx > 0:
+                        self._record_cascade_fallback("generate_grounded_response", label)
                     return res
             except Exception as e:
-                logger.warning("CascadingLLM: %s generate_grounded_response failed: %s", type(s).__name__, e)
+                logger.warning("CascadingLLM: %s generate_grounded_response failed: %s", type(s).__name__, type(e).__name__)
         self.last_provider_used = "local-grounded-engine"
-        return self._all_services()[-1].generate_grounded_response(query, user_context, retrieved_chunks, language)
+        self._record_cascade_fallback("generate_grounded_response", "local-grounded-engine")
+        return services[-1].generate_grounded_response(query, user_context, retrieved_chunks, language)
 
     def generate_interview_question(self, *args, **kwargs) -> Dict[str, Any]:
-        for s in self._all_services():
+        deadline = self._deadline()
+        services = self._all_services()
+        for idx, s in enumerate(services):
             if isinstance(s, LocalGroundedLLMService):
                 continue
+            if idx > 0 and time.monotonic() >= deadline:
+                logger.warning("CascadingLLM total timeout budget reached during generate_interview_question; falling back locally.")
+                break
             try:
                 res = s.generate_interview_question(*args, **kwargs)
                 if res and isinstance(res, dict) and (res.get("question") or res.get("question_text")) and not self._is_local_fallback_result(res):
-                    self.last_provider_used = res.get("model_provider") or self._service_label(s)
+                    label = res.get("model_provider") or self._service_label(s)
+                    self.last_provider_used = label
+                    if idx > 0:
+                        self._record_cascade_fallback("generate_interview_question", label)
                     return res
             except Exception as e:
-                logger.warning("CascadingLLM: %s generate_interview_question failed: %s", type(s).__name__, e)
+                logger.warning("CascadingLLM: %s generate_interview_question failed: %s", type(s).__name__, type(e).__name__)
         self.last_provider_used = "local-grounded-engine"
-        return self._all_services()[-1].generate_interview_question(*args, **kwargs)
+        self._record_cascade_fallback("generate_interview_question", "local-grounded-engine")
+        return services[-1].generate_interview_question(*args, **kwargs)
 
     def evaluate_interview_answer(self, *args, **kwargs) -> Dict[str, Any]:
-        for s in self._all_services():
+        deadline = self._deadline()
+        services = self._all_services()
+        for idx, s in enumerate(services):
             if isinstance(s, LocalGroundedLLMService):
                 continue
+            if idx > 0 and time.monotonic() >= deadline:
+                logger.warning("CascadingLLM total timeout budget reached during evaluate_interview_answer; falling back locally.")
+                break
             try:
                 res = s.evaluate_interview_answer(*args, **kwargs)
                 if res and isinstance(res, dict) and res.get("evaluator") != "calibrated_skip_handler" and not self._is_local_fallback_result(res):
                     fb = res.get("feedback", "")
                     if len(fb.strip()) > 20:
-                        self.last_provider_used = res.get("evaluator") or self._service_label(s)
+                        label = res.get("evaluator") or self._service_label(s)
+                        self.last_provider_used = label
+                        if idx > 0:
+                            self._record_cascade_fallback("evaluate_interview_answer", label)
                         return res
                 elif res and isinstance(res, dict) and res.get("evaluator") == "calibrated_skip_handler":
                     return res
             except Exception as e:
-                logger.warning("CascadingLLM: %s evaluate_interview_answer failed: %s", type(s).__name__, e)
+                logger.warning("CascadingLLM: %s evaluate_interview_answer failed: %s", type(s).__name__, type(e).__name__)
         self.last_provider_used = "local-grounded-engine"
-        return self._all_services()[-1].evaluate_interview_answer(*args, **kwargs)
+        self._record_cascade_fallback("evaluate_interview_answer", "local-grounded-engine")
+        return services[-1].evaluate_interview_answer(*args, **kwargs)
 
     def generate_final_interview_feedback(self, *args, **kwargs) -> Dict[str, Any]:
-        for s in self._all_services():
+        deadline = self._deadline()
+        services = self._all_services()
+        for idx, s in enumerate(services):
             if isinstance(s, LocalGroundedLLMService):
                 continue
+            if idx > 0 and time.monotonic() >= deadline:
+                logger.warning("CascadingLLM total timeout budget reached during generate_final_interview_feedback; falling back locally.")
+                break
             try:
                 res = s.generate_final_interview_feedback(*args, **kwargs)
                 if res and isinstance(res, dict) and res.get("feedback_summary") and not self._is_local_fallback_result(res):
-                    self.last_provider_used = res.get("evaluator") or self._service_label(s)
+                    label = res.get("evaluator") or self._service_label(s)
+                    self.last_provider_used = label
+                    if idx > 0:
+                        self._record_cascade_fallback("generate_final_interview_feedback", label)
                     return res
             except Exception as e:
-                logger.warning("CascadingLLM: %s generate_final_interview_feedback failed: %s", type(s).__name__, e)
+                logger.warning("CascadingLLM: %s generate_final_interview_feedback failed: %s", type(s).__name__, type(e).__name__)
         self.last_provider_used = "local-grounded-engine"
-        return self._all_services()[-1].generate_final_interview_feedback(*args, **kwargs)
+        self._record_cascade_fallback("generate_final_interview_feedback", "local-grounded-engine")
+        return services[-1].generate_final_interview_feedback(*args, **kwargs)
 
     def generate_quick_answer(self, *args, **kwargs) -> Dict[str, Any]:
-        for s in self._all_services():
+        deadline = self._deadline()
+        services = self._all_services()
+        for idx, s in enumerate(services):
             if isinstance(s, LocalGroundedLLMService):
                 continue
+            if idx > 0 and time.monotonic() >= deadline:
+                logger.warning("CascadingLLM total timeout budget reached during generate_quick_answer; falling back locally.")
+                break
             try:
                 res = s.generate_quick_answer(*args, **kwargs)
                 if res and isinstance(res, dict) and (res.get("quick_answer") or res.get("answer")) and not self._is_local_fallback_result(res):
-                    self.last_provider_used = res.get("source") or self._service_label(s)
+                    label = res.get("source") or self._service_label(s)
+                    self.last_provider_used = label
+                    if idx > 0:
+                        self._record_cascade_fallback("generate_quick_answer", label)
                     return res
             except Exception as e:
-                logger.warning("CascadingLLM: %s generate_quick_answer failed: %s", type(s).__name__, e)
+                logger.warning("CascadingLLM: %s generate_quick_answer failed: %s", type(s).__name__, type(e).__name__)
         self.last_provider_used = "local-grounded-engine"
-        return self._all_services()[-1].generate_quick_answer(*args, **kwargs)
+        self._record_cascade_fallback("generate_quick_answer", "local-grounded-engine")
+        return services[-1].generate_quick_answer(*args, **kwargs)
 
     def analyze_resume(self, *args, **kwargs) -> Optional[Dict[str, Any]]:
-        for s in self._all_services():
+        deadline = self._deadline()
+        services = self._all_services()
+        for idx, s in enumerate(services):
+            if isinstance(s, LocalGroundedLLMService):
+                continue
+            if idx > 0 and time.monotonic() >= deadline:
+                logger.warning("CascadingLLM total timeout budget reached during analyze_resume; falling back locally.")
+                break
             try:
                 if hasattr(s, "analyze_resume"):
                     res = s.analyze_resume(*args, **kwargs)
@@ -2587,14 +2705,16 @@ class CascadingLLMService(BaseLLMService):
                         or (isinstance(res.get("summary"), str) and len(res["summary"].strip()) > 20)
                         or res.get("extracted_skills")
                     ):
-                        label = getattr(s, "last_provider_used", None) if isinstance(s, CascadingLLMService) else self._service_label(s)
-                        self.last_provider_used = label or self._service_label(s)
+                        label = self._service_label(s)
+                        self.last_provider_used = label
+                        if idx > 0:
+                            self._record_cascade_fallback("analyze_resume", label)
                         return res
             except Exception as e:
-                import logging
-                logging.getLogger(__name__).warning(f"CascadingLLM: {type(s).__name__} analyze_resume failed: {e}")
+                logger.warning("CascadingLLM: %s analyze_resume failed: %s", type(s).__name__, type(e).__name__)
         self.last_provider_used = "local-grounded-engine"
-        last = self._all_services()[-1]
+        self._record_cascade_fallback("analyze_resume", "local-grounded-engine")
+        last = services[-1]
         if hasattr(last, "analyze_resume"):
             return last.analyze_resume(*args, **kwargs)
         return None
@@ -2811,7 +2931,7 @@ def get_skill_gap_llm_service() -> BaseLLMService:
     Falls back gracefully to get_general_llm_service().
     """
     key = os.getenv("SKILL_GAP_API_KEY")
-    if key and key.strip():
+    if _is_configured_api_key(key):
         return create_service_for_key(key, default_factory=get_general_llm_service)
     return get_general_llm_service()
 
@@ -2823,7 +2943,7 @@ def get_skill_primer_llm_service() -> BaseLLMService:
     Falls back gracefully to get_skill_gap_llm_service() or get_general_llm_service().
     """
     key = os.getenv("SKILL_PRIMER_API_KEY") or os.getenv("JIT_PRIMER_API_KEY")
-    if key and key.strip():
+    if _is_configured_api_key(key):
         return create_service_for_key(key, default_factory=get_general_llm_service)
     return get_skill_gap_llm_service()
 

@@ -562,6 +562,12 @@ def send_password_reset_email(
         logger.info("Password reset email delivered via SMTP to %s", recipient_email)
     except EmailDeliveryError:
         raise
+    except smtplib.SMTPAuthenticationError as exc:
+        logger.error("Password reset SMTP authentication failed (code=%s): verify SMTP_USER and SMTP_PASSWORD (Gmail requires a valid 16-char App Password).", exc.smtp_code)
+        raise EmailDeliveryError("SMTP authentication failed. Please verify SMTP_USER and SMTP_PASSWORD (App Password).") from exc
+    except smtplib.SMTPServerDisconnected as exc:
+        logger.error("Password reset SMTP connection closed unexpectedly (common when Gmail rejects credentials with 535 BadCredentials or TLS/network drops).")
+        raise EmailDeliveryError("SMTP server closed the connection (check SMTP credentials/App Password).") from exc
     except (smtplib.SMTPException, OSError) as exc:
         logger.error("Password reset SMTP delivery failed: %s", type(exc).__name__)
         raise EmailDeliveryError("SMTP email provider is currently unavailable.") from exc

@@ -586,8 +586,8 @@ Do NOT wrap in markdown fences other than raw JSON.
                     if "id" not in parsed:
                         parsed["id"] = f"pq_{uuid.uuid4().hex[:8]}"
                     return parsed
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("PeerRoomService generate_ai_question failed; using catalog fallback: %s", type(exc).__name__)
 
         # Robust grounded fallback from verified catalog
         role_bank = FALLBACK_QUESTIONS.get(role, FALLBACK_QUESTIONS["Software Engineer"])
@@ -637,8 +637,8 @@ Return a compact JSON object:
                 if cleaned.endswith("```"):
                     cleaned = cleaned[:-3]
                 return json.loads(cleaned.strip())
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("PeerRoomService evaluate_live_answer failed; using heuristic fallback: %s", type(exc).__name__)
 
         # Grounded fallback heuristic
         covered = []
@@ -805,8 +805,8 @@ Return ONLY JSON without conversational preamble.
                 room.final_report = report
                 self._persist_room_sync(room)
                 return report
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("PeerRoomService generate_360_evaluation failed; using fallback report: %s", type(exc).__name__)
 
         fallback = self.generate_fallback_360_evaluation(room)
         room.final_report = fallback
@@ -995,8 +995,8 @@ Return JSON:
                 }
                 sess.turns.append(turn_obj)
                 return turn_obj
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("ReverseInterviewService candidate response failed; using fallback: %s", type(exc).__name__)
 
         # Grounded fallback response
         fallback_text = (
@@ -1078,8 +1078,8 @@ Return valid JSON:
                 sess.final_evaluation = eval_data
                 sess.status = "concluded"
                 return eval_data
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("ReverseInterviewService evaluate_interviewer failed; using fallback: %s", type(exc).__name__)
 
         # Grounded fallback evaluation
         eval_data = {

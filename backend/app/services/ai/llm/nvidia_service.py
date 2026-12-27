@@ -42,7 +42,9 @@ class NvidiaLLMService:
         api_key: Optional[str] = None,
         model: Optional[str] = None
     ):
-        self.api_key = api_key or os.getenv("NVIDIA_API_KEY")
+        from .llm_service import _is_configured_api_key
+        raw_key = api_key if api_key is not None else os.getenv("NVIDIA_API_KEY")
+        self.api_key = str(raw_key).strip() if _is_configured_api_key(raw_key) else None
         self.model = model or os.getenv("NVIDIA_MODEL", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")
         self._fallback_instance = None
 
@@ -92,8 +94,8 @@ class NvidiaLLMService:
         messages.append({"role": "user", "content": safe_prompt})
 
         candidate_models = [
-            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
             self.model,
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
             "nvidia/nemotron-3.5-lightning-30b-a3b",
         ]
         dedup_models = [m for m in dict.fromkeys(candidate_models) if m and str(m).strip()]
@@ -121,7 +123,21 @@ class NvidiaLLMService:
                     method="POST"
                 )
 
+                t0 = time.perf_counter()
+                logger.info(
+                    "LLM request started: provider=nvidia model=%s",
+                    model_name,
+                    extra={"event": "llm_request_start", "provider": "nvidia", "model": model_name},
+                )
                 with urllib.request.urlopen(req, timeout=req_timeout) as response:
+                    latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+                    logger.info(
+                        "LLM request completed: provider=nvidia model=%s status=%s latency_ms=%s",
+                        model_name,
+                        response.status,
+                        latency_ms,
+                        extra={"event": "llm_request_complete", "provider": "nvidia", "model": model_name, "status_code": response.status, "duration_ms": latency_ms},
+                    )
                     if response.status == 200:
                         resp_json = json.loads(response.read().decode("utf-8"))
                         choices = resp_json.get("choices", [])
@@ -132,7 +148,12 @@ class NvidiaLLMService:
                                 record_ai_usage(f"nvidia:{model_name}", safe_prompt, str(content))
                                 return content
             except urllib.error.HTTPError as http_err:
-                logger.warning("NvidiaLLMService HTTP %s on model %s", http_err.code, model_name)
+                err_body = ""
+                try:
+                    err_body = http_err.read().decode("utf-8", errors="ignore")[:240].replace("\n", " ")
+                except Exception:
+                    pass
+                logger.warning("NvidiaLLMService HTTP %s on model %s: %s", http_err.code, model_name, err_body or "<no body>")
                 ai_metrics_tracker.record_failure(f"nvidia:{model_name}", f"HTTP {http_err.code}")
                 if http_err.code in (401, 403):
                     return None
@@ -323,8 +344,7 @@ Return valid JSON with exactly these fields:
 
                     return parsed
             except Exception as e:
-                if os.getenv("DEBUG_NVIDIA"):
-                    print(f"[NvidiaLLMService] Failed to parse JSON response: {e}")
+                logger.warning("NvidiaLLMService failed to parse JSON response: %s", type(e).__name__)
 
         # Fallback if NVIDIA request failed
         return self._fallback.evaluate_interview_answer(
@@ -540,17 +560,7 @@ Return valid JSON with exactly these fields:
                 except Exception:
                     pass
 
-        # Try Groq if key exists, otherwise fallback
-        if os.getenv("GROQ_API_KEY"):
-            try:
-                from .groq_service import GroqLLMService
-                return GroqLLMService().generate_interview_question(
-                    career_context, session_config, sequence_number,
-                    previous_questions, previous_evaluations, retrieved_chunk,
-                    language, adaptive_decision, **kwargs
-                )
-            except Exception:
-                pass
+        # Cross-provider cascading is handled by CascadingLLMService; fall back locally here.
         return self._fallback.generate_interview_question(
             career_context, session_config, sequence_number,
             previous_questions, previous_evaluations, retrieved_chunk,
@@ -558,23 +568,11 @@ Return valid JSON with exactly these fields:
         )
 
     def generate_grounded_response(self, *args, **kwargs) -> Dict[str, Any]:
-        """Grounded knowledge queries are delegated to Gemini/Google AI Studio (or fallback)."""
-        if os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
-            try:
-                from .gemini_service import GeminiLLMService
-                return GeminiLLMService().generate_grounded_response(*args, **kwargs)
-            except Exception:
-                pass
+        """Delegates to local fallback when called standalone; CascadingLLMService handles cross-provider routing."""
         return self._fallback.generate_grounded_response(*args, **kwargs)
 
     def generate_quick_answer(self, *args, **kwargs) -> Dict[str, Any]:
-        """Quick answers are delegated to Gemini/Google AI Studio (or fallback)."""
-        if os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
-            try:
-                from .gemini_service import GeminiLLMService
-                return GeminiLLMService().generate_quick_answer(*args, **kwargs)
-            except Exception:
-                pass
+        """Delegates to local fallback when called standalone; CascadingLLMService handles cross-provider routing."""
         return self._fallback.generate_quick_answer(*args, **kwargs)
 
     def analyze_resume(

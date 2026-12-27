@@ -322,6 +322,16 @@ class InterviewEngine:
         db.flush()
 
         q1_id = f"q_{uuid.uuid4().hex[:10]}"
+        q1_is_external = q1_data.get("is_local_fallback") is False
+        q1_source = (
+            q1_data.get("model_provider") or q1_data.get("generated_source") or q1_data["source_type"]
+            if q1_is_external
+            else (
+                "Question Vault (Community Company Question)"
+                if vault_chunks and ("vault" in str(q1_data).lower() or q1_data.get("source_type") == "rag_grounded")
+                else q1_data["source_type"]
+            )
+        )
         q1_model = InterviewQuestion(
             id=q1_id,
             session_id=session_id,
@@ -331,7 +341,7 @@ class InterviewEngine:
             skill=q1_data["skill"],
             difficulty=q1_data["difficulty"],
             question_type=q1_data["question_type"],
-            generated_source="Question Vault (Community Company Question)" if vault_chunks and ("vault" in str(q1_data).lower() or q1_data.get("source_type") == "rag_grounded") else q1_data["source_type"],
+            generated_source=q1_source,
             expected_focus=_safe_text_focus(q1_data),
             rag_chunk_id=rag_chunks[0].get("id") if rag_chunks else None,
             is_follow_up=False,
@@ -615,7 +625,7 @@ class InterviewEngine:
             feedback=eval_model.feedback,
             follow_up_needed=eval_model.follow_up_needed,
             follow_up_reason=eval_model.follow_up_reason,
-            evaluator=eval_dict.get("evaluator", "groq_openai/gpt-oss-120b")
+            evaluator=eval_dict.get("evaluator") or ("local-grounded-engine" if eval_dict.get("is_local_fallback", True) else "unknown-external-llm")
         )
 
         # Record granular interview skill evidence for closed-loop skill gap calibration
@@ -790,8 +800,13 @@ class InterviewEngine:
             next_seq = next_index + 1
             is_follow_up = bool(adaptive_decision.get("action") == "follow_up" or next_q_data.get("is_follow_up"))
             next_q_id = f"q_{uuid.uuid4().hex[:10]}"
-            next_source = next_q_data["source_type"]
-            if vault_chunks and (next_source == "rag_grounded" or "vault" in str(next_q_data).lower()):
+            next_is_external = next_q_data.get("is_local_fallback") is False
+            next_source = (
+                next_q_data.get("model_provider") or next_q_data.get("generated_source") or next_q_data["source_type"]
+                if next_is_external
+                else next_q_data["source_type"]
+            )
+            if not next_is_external and vault_chunks and (next_source == "rag_grounded" or "vault" in str(next_q_data).lower()):
                 next_source = "Question Vault (Community Company Question)"
 
             next_q_model = InterviewQuestion(
@@ -1144,6 +1159,8 @@ class InterviewEngine:
             feedback_summary=interview.feedback_summary or "",
             feedback_language=interview.feedback_language or "en",
             fallback_notice=final_data.get("fallback_notice"),
+            evaluator=final_data.get("evaluator") or ("local-grounded-engine" if final_data.get("is_local_fallback") else None),
+            is_local_fallback=bool(final_data.get("is_local_fallback")) if "is_local_fallback" in final_data else None,
             questions_completed=len(questions),
             total_questions=interview.total_questions or interview.questions_count or len(questions),
             started_at=interview.started_at or now,

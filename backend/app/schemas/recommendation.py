@@ -44,6 +44,8 @@ class DashboardProgressResponse(BaseModel):
     practiced_today: bool
     interviews_count: int
     average_interview_score: float
+    practice_minutes_logged: float = 0.0
+    practice_hours_logged: float = 0.0
     ats_score: Optional[int] = None
     readiness_percentage: int
     next_best_action: NextBestActionResponse

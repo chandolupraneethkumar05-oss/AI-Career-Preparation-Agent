@@ -7,7 +7,16 @@ from typing import List, Dict, Any
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
-from ..db.models import User, Interview, Activity, Achievement, ResumeAnalysis
+from ..db.models import (
+    User,
+    Interview,
+    InterviewAnswer,
+    InterviewRecording,
+    SkillArenaAttempt,
+    Activity,
+    Achievement,
+    ResumeAnalysis,
+)
 from ..schemas.recommendation import DashboardProgressResponse
 from .activity_service import calculate_streaks, has_practiced_today, get_user_activities
 from .skill_service import get_user_skill_profile
@@ -77,6 +86,50 @@ def get_dashboard_progress(db: Session, user_id: str) -> DashboardProgressRespon
     interview_count = len(interviews)
     avg_score = round(sum(i.overall_score for i in interviews) / interview_count, 1) if interview_count > 0 else 0.0
 
+    # Real tracked practice time (no double-counting within the same interview session)
+    answer_secs_by_session: Dict[str, float] = {}
+    for (sess_id, secs) in (
+        db.query(InterviewAnswer.session_id, InterviewAnswer.time_spent_seconds)
+        .filter(InterviewAnswer.user_id == user_id)
+        .all()
+    ):
+        val = max(0.0, min(float(secs or 0), 3600.0))
+        if val > 0:
+            answer_secs_by_session[sess_id] = answer_secs_by_session.get(sess_id, 0.0) + val
+
+    recording_secs_by_session: Dict[str, float] = {}
+    for (sess_id, secs) in (
+        db.query(InterviewRecording.session_id, InterviewRecording.duration_seconds)
+        .filter(InterviewRecording.user_id == user_id)
+        .all()
+    ):
+        val = max(0.0, min(float(secs or 0), 7200.0))
+        if val > 0:
+            recording_secs_by_session[sess_id] = max(recording_secs_by_session.get(sess_id, 0.0), val)
+
+    total_practice_seconds = 0.0
+    for interview in interviews:
+        ans_secs = answer_secs_by_session.get(interview.id, 0.0)
+        rec_secs = recording_secs_by_session.get(interview.id, 0.0)
+        if ans_secs > 0:
+            total_practice_seconds += min(ans_secs, 7200.0)
+        elif rec_secs > 0:
+            total_practice_seconds += rec_secs
+        elif interview.started_at and interview.completed_at:
+            delta = (interview.completed_at - interview.started_at).total_seconds()
+            if 0 < delta <= 7200:
+                total_practice_seconds += delta
+
+    for (secs,) in (
+        db.query(SkillArenaAttempt.time_spent_seconds)
+        .filter(SkillArenaAttempt.user_id == user_id)
+        .all()
+    ):
+        total_practice_seconds += max(0.0, min(float(secs or 0), 7200.0))
+
+    practice_minutes_logged = round(total_practice_seconds / 60.0, 1)
+    practice_hours_logged = round(total_practice_seconds / 3600.0, 2)
+
     # Streak & practice today
     current_streak, longest_streak = calculate_streaks(db, user_id)
     practiced = has_practiced_today(db, user_id)
@@ -140,6 +193,8 @@ def get_dashboard_progress(db: Session, user_id: str) -> DashboardProgressRespon
         practiced_today=practiced,
         interviews_count=interview_count,
         average_interview_score=avg_score,
+        practice_minutes_logged=practice_minutes_logged,
+        practice_hours_logged=practice_hours_logged,
         ats_score=ats_score_val,
         readiness_percentage=readiness,
         next_best_action=nba,

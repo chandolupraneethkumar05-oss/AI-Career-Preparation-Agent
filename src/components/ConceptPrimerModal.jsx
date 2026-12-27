@@ -76,7 +76,7 @@ export default function ConceptPrimerModal({
     if (!primerData?.verification_quiz) return;
     setSubmittingQuiz(true);
     try {
-      const res = await skillApi.verifyPrimer(skillName, userAnswers, user?.id);
+      const res = await skillApi.verifyPrimer(skillName, userAnswers, user?.id, targetRole, difficulty);
       setQuizResult(res);
       if (res?.passed && res?.awarded_xp) {
         addXP(res.awarded_xp);
@@ -109,6 +109,17 @@ export default function ConceptPrimerModal({
                   3-Minute JIT Primer
                 </span>
                 <span className="text-xs text-slate-500">• {primerData?.estimated_read_time || '3 mins'}</span>
+                {primerData?.provider_label && (
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                      primerData.used_external_api
+                        ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                        : 'text-amber-700 bg-amber-50 border-amber-200'
+                    }`}
+                  >
+                    {primerData.provider_label}
+                  </span>
+                )}
               </div>
               <h2 className="text-lg font-bold text-slate-900">
                 {primerData?.concept_title || `${skillName} Fundamentals`}

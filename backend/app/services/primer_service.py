@@ -8,14 +8,73 @@ checks for ground-zero (0% baseline) skill gaps to solve the assessment trap.
 
 import json
 import logging
-from typing import Dict, Any, List, Optional
+import time
+from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from ..schemas.skill import SkillPrimerResponse, PrimerQuizQuestion, SkillPrimerVerifyResponse
 from .skill_service import record_skill_evidence
 from .ai.llm.llm_service import get_skill_primer_llm_service
+from .ai.provenance import classify_provider
 
 logger = logging.getLogger("primer_service")
+
+# In-memory TTL cache so verify_primer_quiz grades against the EXACT quiz shown to the candidate
+_PRIMER_CACHE_TTL_SECONDS = 3600
+_PRIMER_CACHE: Dict[Tuple[str, str, str], Tuple[float, SkillPrimerResponse]] = {}
+_LATEST_PRIMER_BY_SKILL: Dict[str, Tuple[float, SkillPrimerResponse]] = {}
+
+
+def _cache_primer(canon_key: str, target_role: str, difficulty: str, response: SkillPrimerResponse) -> None:
+    now = time.monotonic()
+    key = (canon_key, target_role.strip().lower(), difficulty.strip().lower())
+    _PRIMER_CACHE[key] = (now, response)
+    _LATEST_PRIMER_BY_SKILL[canon_key] = (now, response)
+    # Opportunistic pruning if cache grows large
+    if len(_PRIMER_CACHE) > 256:
+        expired = [k for k, (ts, _) in _PRIMER_CACHE.items() if now - ts > _PRIMER_CACHE_TTL_SECONDS]
+        for k in expired:
+            _PRIMER_CACHE.pop(k, None)
+
+
+def _get_cached_primer(
+    canon_key: str,
+    target_role: Optional[str] = None,
+    difficulty: Optional[str] = None,
+) -> Optional[SkillPrimerResponse]:
+    now = time.monotonic()
+    if target_role or difficulty:
+        key = (
+            canon_key,
+            (target_role or "Software Engineer").strip().lower(),
+            (difficulty or "Beginner").strip().lower(),
+        )
+        entry = _PRIMER_CACHE.get(key)
+        if entry and now - entry[0] <= _PRIMER_CACHE_TTL_SECONDS:
+            return entry[1]
+    latest = _LATEST_PRIMER_BY_SKILL.get(canon_key)
+    if latest and now - latest[0] <= _PRIMER_CACHE_TTL_SECONDS:
+        return latest[1]
+    return None
+
+
+def _build_curated_primer_response(skill_name: str, canon_key: str, reason: str = "curated_fallback") -> SkillPrimerResponse:
+    data = CURATED_PRIMERS[canon_key]
+    quiz_items = [PrimerQuizQuestion(**q) for q in data["verification_quiz"]]
+    return SkillPrimerResponse(
+        skill_name=skill_name.capitalize(),
+        concept_title=data["concept_title"],
+        plain_english_definition=data["plain_english_definition"],
+        why_role_needs_it=data["why_role_needs_it"],
+        core_mental_models=data["core_mental_models"],
+        interview_golden_qa=data["interview_golden_qa"],
+        verification_quiz=quiz_items,
+        estimated_read_time="3 mins",
+        generation_source="local_knowledge_base",
+        used_external_api=False,
+        is_local_fallback=True,
+        provider_label=f"Curated Ground-Truth Primer ({reason})",
+    )
 
 # Curated, zero-hallucination ground-truth primers for core foundational tech skills
 CURATED_PRIMERS: Dict[str, Dict[str, Any]] = {
@@ -289,131 +348,207 @@ def get_skill_primer(
 ) -> SkillPrimerResponse:
     """
     Retrieves or generates a 3-minute JIT concept primer with 2 verification questions.
-    Uses curated zero-hallucination primers for core tech, or generates dynamically via dedicated LLM.
+    Always attempts the dedicated external Skill Primer LLM first, caching the generated
+    quiz so verification grades the exact questions shown to the candidate.
+    Falls back cleanly to curated ground-truth primers when available.
     """
+    effective_role = (target_role or "Software Engineer").strip()
+    effective_difficulty = (difficulty or "Beginner").strip()
     canon_key = _resolve_canonical_skill(skill_name)
-    if canon_key in CURATED_PRIMERS:
-        data = CURATED_PRIMERS[canon_key]
-        quiz_items = [PrimerQuizQuestion(**q) for q in data["verification_quiz"]]
-        return SkillPrimerResponse(
-            skill_name=skill_name.capitalize(),
-            concept_title=data["concept_title"],
-            plain_english_definition=data["plain_english_definition"],
-            why_role_needs_it=data["why_role_needs_it"],
-            core_mental_models=data["core_mental_models"],
-            interview_golden_qa=data["interview_golden_qa"],
-            verification_quiz=quiz_items,
-            estimated_read_time="3 mins"
-        )
 
-    # Dynamic generation for non-curated niche skills via dedicated Skill Primer LLM
+    # Attempt dynamic external LLM generation first for ALL skills
     try:
         llm = get_skill_primer_llm_service()
-        prompt = f"""
-Generate a concise, 3-minute foundational primer for the skill: '{skill_name}', needed for the role '{target_role}' at {difficulty} level.
-Return valid JSON with:
+        prompt = f"""Generate a focused, technically accurate 3-minute foundational primer for the skill '{skill_name}', tailored specifically for a '{effective_role}' at the {effective_difficulty} level.
+
+STRICT RULES:
+- Both quiz questions MUST test concrete, technical concepts or real-world trade-offs of '{skill_name}' (never generic interview advice like "how to prepare").
+- All 4 options must be plausible technical statements; exactly one is correct at index 0.
+- Keep explanations concise (1 sentence).
+- Return ONLY a single valid JSON object (no markdown fences or commentary).
+
+Schema:
 {{
   "concept_title": "{skill_name} Fundamentals",
-  "plain_english_definition": "2-sentence simple definition of what {skill_name} is",
-  "why_role_needs_it": "Why a {target_role} uses {skill_name} in production",
-  "core_mental_models": ["Model 1", "Model 2", "Model 3"],
-  "interview_golden_qa": {{"question": "Top interview question about {skill_name}", "answer": "Ideal model answer"}},
+  "plain_english_definition": "2-sentence clear technical definition of {skill_name}.",
+  "why_role_needs_it": "Why a {effective_role} uses {skill_name} in production (1-2 sentences).",
+  "core_mental_models": ["Model 1: ...", "Model 2: ...", "Model 3: ..."],
+  "interview_golden_qa": {{"question": "Top real interview question about {skill_name}", "answer": "Crisp, technically accurate model answer"}},
   "verification_quiz": [
     {{
       "id": 1,
-      "question": "Conceptual multiple-choice question testing understanding of {skill_name}",
-      "options": ["Correct option", "Distractor 1", "Distractor 2", "Distractor 3"],
+      "question": "Specific technical MCQ testing a core mechanism of {skill_name}",
+      "options": ["Correct technical answer", "Plausible misconception 1", "Plausible misconception 2", "Plausible misconception 3"],
       "correct_option_index": 0,
-      "explanation": "Why option 0 is correct"
+      "explanation": "Why option 0 is technically correct."
     }},
     {{
       "id": 2,
-      "question": "Second conceptual multiple-choice question on trade-offs or use-case",
-      "options": ["Correct option", "Distractor 1", "Distractor 2", "Distractor 3"],
+      "question": "Specific technical MCQ testing a real trade-off or use case of {skill_name}",
+      "options": ["Correct technical answer", "Plausible misconception 1", "Plausible misconception 2", "Plausible misconception 3"],
       "correct_option_index": 0,
-      "explanation": "Why option 0 is correct"
+      "explanation": "Why option 0 is technically correct."
     }}
   ]
-}}
-"""
-        raw_res = llm.generate(prompt=prompt, system_instruction="You are a Technical Educator creating 3-minute concept primers.")
-        # Extract json
-        start_idx = raw_res.find("{")
-        end_idx = raw_res.rfind("}") + 1
-        if start_idx != -1 and end_idx != -1:
-            parsed = json.loads(raw_res[start_idx:end_idx])
-            quiz_items = [PrimerQuizQuestion(**q) for q in parsed.get("verification_quiz", [])]
-            return SkillPrimerResponse(
-                skill_name=skill_name.capitalize(),
-                concept_title=parsed.get("concept_title", f"{skill_name} Fundamentals"),
-                plain_english_definition=parsed.get("plain_english_definition", f"{skill_name} is a key technological competency for {target_role}."),
-                why_role_needs_it=parsed.get("why_role_needs_it", f"{target_role} roles utilize {skill_name} to design and deploy software."),
-                core_mental_models=parsed.get("core_mental_models", [f"Foundational construct of {skill_name}", "Core workflow", "Standard best practices"]),
-                interview_golden_qa=parsed.get("interview_golden_qa", {"question": f"What is {skill_name}?", "answer": f"{skill_name} is a critical component in modern software engineering."}),
-                verification_quiz=quiz_items,
-                estimated_read_time="3 mins"
+}}"""
+        system_instruction = (
+            "You are a Staff Technical Educator writing crisp, domain-accurate 3-minute concept primers. "
+            "Output strictly valid JSON."
+        )
+        if hasattr(llm, "generate_with_meta"):
+            raw_res, used_provider = llm.generate_with_meta(
+                prompt=prompt,
+                system_instruction=system_instruction,
+                temperature=0.2,
             )
-    except Exception as e:
-        logger.warning(f"Dynamic primer generation for {skill_name} failed: {e}. Falling back to default.")
+        else:
+            raw_res = llm.generate(prompt=prompt, system_instruction=system_instruction, temperature=0.2)
+            used_provider = getattr(llm, "last_provider_used", llm.__class__.__name__)
 
-    # Graceful fallback primer
+        prov = classify_provider(used_provider)
+        if raw_res and not raw_res.startswith("Local Grounded Engine"):
+            start_idx = raw_res.find("{")
+            end_idx = raw_res.rfind("}") + 1
+            if start_idx != -1 and end_idx > start_idx:
+                parsed = json.loads(raw_res[start_idx:end_idx])
+                raw_quiz = parsed.get("verification_quiz") or []
+                quiz_items: List[PrimerQuizQuestion] = []
+                for idx, q in enumerate(raw_quiz[:2], start=1):
+                    if not isinstance(q, dict):
+                        continue
+                    q_text = str(q.get("question") or "").strip()
+                    opts = [str(o).strip() for o in (q.get("options") or []) if str(o).strip()]
+                    if not q_text or len(opts) < 2:
+                        continue
+                    raw_correct = q.get("correct_option_index", 0)
+                    correct_idx = raw_correct if isinstance(raw_correct, int) and 0 <= raw_correct < len(opts) else 0
+                    quiz_items.append(
+                        PrimerQuizQuestion(
+                            id=int(q.get("id") or idx),
+                            question=q_text,
+                            options=opts[:4],
+                            correct_option_index=correct_idx,
+                            explanation=str(q.get("explanation") or "").strip() or f"Key technical concept in {skill_name}.",
+                        )
+                    )
+
+                if len(quiz_items) >= 2 and prov["used_external_api"]:
+                    resp = SkillPrimerResponse(
+                        skill_name=skill_name.capitalize(),
+                        concept_title=str(parsed.get("concept_title") or f"{skill_name.capitalize()} Fundamentals"),
+                        plain_english_definition=str(
+                            parsed.get("plain_english_definition")
+                            or f"{skill_name} is a key technological competency for {effective_role}."
+                        ),
+                        why_role_needs_it=str(
+                            parsed.get("why_role_needs_it")
+                            or f"{effective_role} roles utilize {skill_name} to design and deploy software."
+                        ),
+                        core_mental_models=[str(m) for m in (parsed.get("core_mental_models") or [])][:4]
+                        or [f"Foundational construct of {skill_name}", "Core workflow", "Standard best practices"],
+                        interview_golden_qa=parsed.get("interview_golden_qa")
+                        if isinstance(parsed.get("interview_golden_qa"), dict)
+                        else {"question": f"What is {skill_name}?", "answer": f"{skill_name} is a critical component in modern software engineering."},
+                        verification_quiz=quiz_items,
+                        estimated_read_time="3 mins",
+                        generation_source=prov["generation_source"],
+                        used_external_api=prov["used_external_api"],
+                        is_local_fallback=prov["is_local_fallback"],
+                        provider_label=prov["provider_label"],
+                    )
+                    _cache_primer(canon_key, effective_role, effective_difficulty, resp)
+                    return resp
+                logger.warning(
+                    "JIT primer for %s returned unusable/local payload (provider=%s, quiz_count=%d); falling back.",
+                    skill_name,
+                    used_provider,
+                    len(quiz_items),
+                )
+    except Exception as e:
+        logger.warning("Dynamic primer generation for %s failed: %s. Falling back to local primer.", skill_name, e)
+
+    # High-quality curated fallback for core foundational skills
+    if canon_key in CURATED_PRIMERS:
+        resp = _build_curated_primer_response(skill_name, canon_key, reason="Local Fallback")
+        _cache_primer(canon_key, effective_role, effective_difficulty, resp)
+        return resp
+
+    # Minimal honest local fallback for non-curated niche skills
     fallback_quiz = [
         PrimerQuizQuestion(
             id=1,
-            question=f"What is the primary role of {skill_name} in a {target_role} technical stack?",
+            question=f"Which aspect of {skill_name} should a {effective_role} verify first when introducing it in production?",
             options=[
-                f"{skill_name} provides standardized engineering capabilities and improves system scalability",
-                f"{skill_name} replaces the entire operating system kernel",
-                f"{skill_name} is only used for graphic design assets",
-                f"{skill_name} permanently disables cloud network firewalls"
+                f"Core architecture, runtime constraints, and failure modes specific to {skill_name}",
+                f"Whether {skill_name} can replace every database and OS component automatically",
+                f"Whether {skill_name} removes the need for monitoring and automated tests",
+                f"Whether {skill_name} eliminates all latency regardless of network distance",
             ],
             correct_option_index=0,
-            explanation=f"{skill_name} is utilized to build robust, scalable engineering solutions."
+            explanation=f"Sound engineering adoption of {skill_name} starts with its actual architecture, limits, and failure behavior.",
         ),
         PrimerQuizQuestion(
             id=2,
-            question=f"When preparing for an interview involving {skill_name}, what is the best strategy?",
+            question=f"When evaluating trade-offs for {skill_name} in a {effective_role} interview, what is strongest?",
             options=[
-                f"Master core architecture, common failure modes, and practical trade-offs of {skill_name}",
-                f"Memorize random trivia without understanding runtime mechanics",
-                f"Avoid mentioning {skill_name} when asked by the interviewer",
-                f"Claim 10 years of experience without knowing basic syntax"
+                f"Connecting {skill_name}'s concrete mechanisms to measurable reliability, cost, or latency trade-offs",
+                f"Stating {skill_name} has zero downsides in every workload",
+                f"Listing unrelated tools without explaining why {skill_name} fits the problem",
+                f"Skipping edge cases and error handling altogether",
             ],
             correct_option_index=0,
-            explanation=f"Interviewers value candidates who articulate architecture, constraints, and trade-offs of {skill_name} clearly."
-        )
+            explanation=f"Strong answers weigh concrete mechanics of {skill_name} against real workload trade-offs.",
+        ),
     ]
-    return SkillPrimerResponse(
+    resp = SkillPrimerResponse(
         skill_name=skill_name.capitalize(),
         concept_title=f"{skill_name.capitalize()} Fundamentals",
-        plain_english_definition=f"{skill_name.capitalize()} is an essential engineering tool and methodology utilized in modern {target_role} systems.",
-        why_role_needs_it=f"{target_role} positions require {skill_name.capitalize()} to construct, validate, and maintain reliable production workflows.",
+        plain_english_definition=f"Live AI generation was temporarily unavailable for {skill_name.capitalize()}. This brief outline highlights how to frame its fundamentals for {effective_role} interviews.",
+        why_role_needs_it=f"{effective_role} roles evaluate whether you understand when to apply {skill_name.capitalize()}, its core constraints, and its production failure modes.",
         core_mental_models=[
-            f"Core Architecture: The foundational components that power {skill_name.capitalize()}.",
-            f"Execution Flow: How data and requests flow through {skill_name.capitalize()} in production.",
-            f"Defensive Engineering: Common bottlenecks, failure modes, and error recovery patterns."
+            f"Core Mechanism: Explain what {skill_name.capitalize()} actually does under the hood.",
+            f"Trade-offs: Contrast when {skill_name.capitalize()} helps versus when simpler alternatives win.",
+            f"Production Readiness: Cover failure modes, observability, and testing for {skill_name.capitalize()}.",
         ],
         interview_golden_qa={
-            "question": f"What core problem does {skill_name.capitalize()} solve?",
-            "answer": f"{skill_name.capitalize()} provides standardized, reliable mechanisms to solve complex distributed engineering problems while reducing operational overhead."
+            "question": f"How would you decide whether to use {skill_name.capitalize()} on a production project?",
+            "answer": f"Define the bottleneck first, explain how {skill_name.capitalize()} addresses it compared to alternatives, and call out operational trade-offs and testing criteria.",
         },
         verification_quiz=fallback_quiz,
-        estimated_read_time="3 mins"
+        estimated_read_time="3 mins",
+        generation_source="local_grounded_llm",
+        used_external_api=False,
+        is_local_fallback=True,
+        provider_label="Local Fallback Primer (External LLM unavailable)",
     )
+    _cache_primer(canon_key, effective_role, effective_difficulty, resp)
+    return resp
 
 
 def verify_primer_quiz(
     db: Session,
     user_id: str,
     skill_name: str,
-    answers: Dict[int, int]
+    answers: Dict[int, int],
+    target_role: Optional[str] = None,
+    difficulty: Optional[str] = None,
 ) -> SkillPrimerVerifyResponse:
     """
-    Evaluates candidate answers to the 2-question primer quiz.
+    Evaluates candidate answers against the exact cached primer quiz shown to them.
     Upon passing, records verified skill evidence in career_agent.db,
     elevates baseline skill score, awards +35 XP, and updates closed-loop Next-Best-Action.
     """
-    primer = get_skill_primer(skill_name)
+    canon_key = _resolve_canonical_skill(skill_name)
+    primer = _get_cached_primer(canon_key, target_role=target_role, difficulty=difficulty)
+    if primer is None:
+        if canon_key in CURATED_PRIMERS:
+            primer = _build_curated_primer_response(skill_name, canon_key, reason="Verification Cache Fallback")
+        else:
+            primer = get_skill_primer(
+                skill_name,
+                target_role=target_role or "Software Engineer",
+                difficulty=difficulty or "Beginner",
+            )
     quiz = primer.verification_quiz
     if not quiz:
         return SkillPrimerVerifyResponse(

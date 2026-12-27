@@ -91,7 +91,7 @@ def get_cascade_timeout_seconds(default: int = 25) -> int:
         return default
 
 
-def get_max_output_tokens(default: int = 2048) -> int:
+def get_max_output_tokens(default: int = 4096) -> int:
     try:
         return max(256, int(get_runtime_setting("AI_MAX_OUTPUT_TOKENS", "AI_MAX_OUTPUT_TOKENS") or default))
     except (TypeError, ValueError):

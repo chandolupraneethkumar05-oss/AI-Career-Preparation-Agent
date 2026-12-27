@@ -4,7 +4,7 @@
  */
 
 import { storageService } from '../utils/storage/storageService';
-import { fetchWithTimeout, DEFAULT_TIMEOUT_MS } from '../utils/fetchWithTimeout';
+import { fetchWithTimeout, DEFAULT_TIMEOUT_MS, AI_TIMEOUT_MS } from '../utils/fetchWithTimeout';
 import { BACKEND_BASE_URL } from './apiConfig';
 
 const resolveUserId = (id) => id || storageService.getCurrentUser()?.id || 'usr_candidate';
@@ -108,7 +108,7 @@ export const skillApi = {
       const response = await fetchWithTimeout(
         `${BACKEND_BASE_URL}/api/skills/primer/${encodeURIComponent(skillName)}?target_role=${encodeURIComponent(targetRole)}&difficulty=${encodeURIComponent(difficulty)}`,
         { headers: { Accept: 'application/json' } },
-        DEFAULT_TIMEOUT_MS
+        AI_TIMEOUT_MS
       );
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return await response.json();
@@ -121,7 +121,7 @@ export const skillApi = {
   /**
    * Submits answers to the 2-question verification quiz to record baseline evidence.
    */
-  async verifyPrimer(skillName, answers, userId = null) {
+  async verifyPrimer(skillName, answers, userId = null, targetRole = null, difficulty = null) {
     const effectiveId = resolveUserId(userId);
     try {
       const response = await fetchWithTimeout(
@@ -134,7 +134,9 @@ export const skillApi = {
           },
           body: JSON.stringify({
             user_id: effectiveId,
-            answers
+            answers,
+            target_role: targetRole,
+            difficulty
           })
         },
         DEFAULT_TIMEOUT_MS

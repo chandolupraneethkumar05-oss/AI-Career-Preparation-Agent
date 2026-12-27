@@ -1,4 +1,5 @@
 import json
+import logging
 """
 Skills & Competency Gap Routes
 AI Career Preparation Agent
@@ -157,8 +158,8 @@ Provide an executive skill gap analysis and remediation plan. Return STRICTLY JS
                 "gaps": gaps_summary,
                 **prov,
             }
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger("skills_routes").warning("Skill gap AI analysis failed; using local fallback: %s", type(exc).__name__)
 
     # High-reliability fallback
     fallback_prov = classify_provider("local-grounded-engine")
@@ -219,5 +220,7 @@ def verify_primer_endpoint(
         db=db,
         user_id=effective_user_id,
         skill_name=skill_name,
-        answers=request.answers
+        answers=request.answers,
+        target_role=request.target_role,
+        difficulty=request.difficulty,
     )
