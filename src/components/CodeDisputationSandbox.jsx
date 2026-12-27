@@ -178,30 +178,62 @@ export default function CodeDisputationSandbox({ onAttachCodeToAnswer, initialQu
     const results = [];
     let logBuffer = [];
 
-    setTimeout(() => {
+    setTimeout(async () => {
       try {
         if (language === 'javascript' || language === 'typescript') {
-          // Execute in sandboxed Function wrapper
-          DEFAULT_TEST_CASES.forEach((tc) => {
-            try {
-              // Strip typescript annotations for basic eval if ts
-              const cleanCode = code.replace(/:\s*[a-zA-Z<>\[\]]+/g, '');
-              const runner = new Function('inputs', cleanCode);
-              const actual = runner(tc.inputs);
-              const passed = JSON.stringify(actual) === JSON.stringify(tc.expected);
-              results.push({
-                ...tc,
-                actual,
-                passed
+          // Execute inside an isolated opaque-origin iframe (NO allow-same-origin) so untrusted JS
+          // cannot access localStorage JWTs, cookies, or parent DOM.
+          const cleanCode = code.replace(/:\s*[a-zA-Z<>\[\]]+/g, '');
+          const runInIsolatedIframe = (testCases) => new Promise((resolve) => {
+            const iframe = document.createElement('iframe');
+            iframe.setAttribute('sandbox', 'allow-scripts');
+            iframe.style.display = 'none';
+            const channelId = `sb_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+            let settled = false;
+            const cleanup = () => {
+              window.removeEventListener('message', onMessage);
+              iframe.remove();
+            };
+            const timer = setTimeout(() => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              resolve(testCases.map((tc) => ({ ...tc, actual: 'Timeout: execution exceeded 2s', passed: false, error: 'Timeout' })));
+            }, 2000);
+            const onMessage = (event) => {
+              if (settled || event.source !== iframe.contentWindow) return;
+              const data = event.data;
+              if (!data || data.channelId !== channelId) return;
+              settled = true;
+              clearTimeout(timer);
+              cleanup();
+              resolve(Array.isArray(data.results) ? data.results : []);
+            };
+            window.addEventListener('message', onMessage);
+            const safePayload = JSON.stringify({ channelId, code: cleanCode, testCases }).replace(/</g, '\\u003c');
+            iframe.srcdoc = `<!DOCTYPE html><html><body><script>
+              const payload = ${safePayload};
+              const out = payload.testCases.map((tc) => {
+                try {
+                  const fn = new Function('inputs', payload.code);
+                  const actual = fn(tc.inputs);
+                  const passed = JSON.stringify(actual) === JSON.stringify(tc.expected);
+                  return { ...tc, actual, passed };
+                } catch (e) {
+                  return { ...tc, actual: 'Runtime Error: ' + (e && e.message ? e.message : String(e)), passed: false, error: String(e) };
+                }
               });
-              logBuffer.push(`[Test Case ${tc.id}] ${passed ? '✓ PASSED' : '✗ FAILED'} -> Output: ${JSON.stringify(actual)}`);
-            } catch (evalErr) {
-              results.push({
-                ...tc,
-                actual: `Runtime Error: ${evalErr.message}`,
-                passed: false
-              });
-              logBuffer.push(`[Test Case ${tc.id}] ✗ ERROR: ${evalErr.message}`);
+              parent.postMessage({ channelId: payload.channelId, results: out }, '*');
+            <\/script></body></html>`;
+            document.body.appendChild(iframe);
+          });
+          const iframeResults = await runInIsolatedIframe(DEFAULT_TEST_CASES);
+          iframeResults.forEach((r) => {
+            results.push(r);
+            if (r.error) {
+              logBuffer.push(`[Test Case ${r.id}] ✗ ERROR: ${r.actual}`);
+            } else {
+              logBuffer.push(`[Test Case ${r.id}] ${r.passed ? '✓ PASSED' : '✗ FAILED'} -> Output: ${JSON.stringify(r.actual)}`);
             }
           });
         } else {

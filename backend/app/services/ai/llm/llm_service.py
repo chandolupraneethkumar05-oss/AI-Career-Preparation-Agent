@@ -1936,6 +1936,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
                         if content and str(content).strip():
                             prompt_str = " ".join(m["content"] for m in safe_messages)
                             record_ai_usage(self._provider_id(), prompt_str, str(content))
+                            ai_metrics_tracker.record_success(self._provider_id(), latency_ms)
                             return str(content)
         except urllib.error.HTTPError as http_err:
             err_body = ""

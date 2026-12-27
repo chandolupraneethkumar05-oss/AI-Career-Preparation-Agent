@@ -190,18 +190,25 @@ Provide an executive skill gap analysis and remediation plan. Return STRICTLY JS
 @router.get(
     "/primer/{skill_name}",
     response_model=SkillPrimerResponse,
-    dependencies=[Depends(enforce_rate_limit(max_requests=20, window_seconds=60, prefix="skills_primer", per_user=True))],
+    dependencies=[Depends(enforce_rate_limit(max_requests=20, window_seconds=60, prefix="skills_primer", per_user=True, user_max_requests=10))],
 )
 def get_primer_endpoint(
     skill_name: str,
-    target_role: Optional[str] = Query("Software Engineer"),
-    difficulty: Optional[str] = Query("Beginner")
+    target_role: Optional[str] = Query("Software Engineer", max_length=120),
+    difficulty: Optional[str] = Query("Beginner", max_length=40),
+    current_user: User = Depends(get_current_user),
 ):
     """
     Returns a grounded 3-minute JIT concept primer and 2 verification questions
     for a foundational skill deficit.
     """
-    return get_skill_primer(skill_name, target_role=target_role, difficulty=difficulty)
+    clean_skill = (skill_name or "").strip()[:80]
+    if len(clean_skill) < 1:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="skill_name must not be empty.")
+    check_ai_quota(current_user.id, feature="skill_primer")
+    with acquire_ai_slot(current_user.id):
+        return get_skill_primer(clean_skill, target_role=target_role, difficulty=difficulty)
 
 
 @router.post("/primer/{skill_name}/verify", response_model=SkillPrimerVerifyResponse)

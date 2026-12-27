@@ -889,6 +889,13 @@ async def peer_room_websocket(websocket: WebSocket, room_id: str):
             # 11. Conclude Session & Broadcast 360° Joint Report
             # -------------------------------------------------------------
             elif msg_type == "conclude_session":
+                if assigned_role != "interviewer":
+                    await websocket.send_json({
+                        "type": "error",
+                        "message": "Only the assigned interviewer can conclude the session.",
+                    })
+                    continue
+                check_ai_quota(f"room:{room.room_id}", feature="peer_360_report")
                 room.status = "concluded"
                 loop = asyncio.get_running_loop()
                 try:

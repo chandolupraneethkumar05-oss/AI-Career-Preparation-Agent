@@ -258,19 +258,30 @@ async def transcribe_audio_payload(
     and extracts structured transcript tokens for interview answer evaluation.
     """
     try:
-        audio_bytes = await file.read()
+        import asyncio
+        max_audio_bytes = 25 * 1024 * 1024
+        chunks = []
+        total = 0
+        while True:
+            chunk = await file.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_audio_bytes:
+                raise HTTPException(status_code=413, detail="Uploaded audio file exceeds maximum allowed size (25 MB).")
+            chunks.append(chunk)
+        audio_bytes = b"".join(chunks)
         if not audio_bytes:
             raise HTTPException(status_code=400, detail="The uploaded audio file is empty.")
-        if len(audio_bytes) > 25 * 1024 * 1024:
-            raise HTTPException(status_code=413, detail="Uploaded audio file exceeds maximum allowed size (25 MB).")
 
         check_ai_quota(current_user.id, feature="transcribe_audio")
         with acquire_ai_slot(current_user.id):
-            result = default_transcription_service.transcribe_bytes(
+            result = await asyncio.to_thread(
+                default_transcription_service.transcribe_bytes,
                 audio_bytes=audio_bytes,
                 filename_hint=file.filename or "audio.webm",
                 language=language,
-                transcript_hint=transcript_hint
+                transcript_hint=transcript_hint,
             )
         return TranscribeAudioResponse(**result)
     except HTTPException:

@@ -8,7 +8,7 @@
 [![CI/CD Pipeline](https://github.com/chandolupraneethkumar05-oss/AI-Career-Preparation-Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/chandolupraneethkumar05-oss/AI-Career-Preparation-Agent/actions/workflows/ci.yml)
 [![Automated Tests](https://img.shields.io/badge/Test%20Suites-Backend%20(Pytest)%20%2B%20Frontend%20(Vitest)-brightgreen.svg)]()
 
-> **An autonomous, full-stack career preparation agent** that unifies ATS resume parsing, multi-turn adaptive generative mock interviews, competency radar profiling, Retrieval-Augmented Generation (RAG) curriculum grounding, and proactive retention scheduling into a single closed-loop career acceleration platform.
+> **An agent-assisted, full-stack career preparation platform** that unifies deterministic ATS resume parsing, multi-turn adaptive mock interviews, competency radar profiling, Retrieval-Augmented Generation (RAG) curriculum grounding, and scheduled practice reminders in a closed-loop workflow.
 
 ---
 
@@ -16,7 +16,7 @@
 
 Job seekers frequently face fragmented preparation workflows: static LeetCode problem sets do not evaluate verbal technical communication; standard interview question lists lack personalized feedback; and ATS parsers provide superficial scores without prescriptive remedies.
 
-The **AI Career Preparation Agent** resolves these challenges through an **autonomous, closed-loop engineering architecture**. Rather than functioning as a passive chatbot, the system continuously analyzes candidate evidence across resumes, hands-on coding drills, and multi-turn technical interviews. It isolates specific competency gaps, formulates an explainable **Next-Best-Action (NBA)**, adapts question difficulty in real time, and proactively drives skill mastery with zero vendor lock-in or ungrounded hallucinations.
+The **AI Career Preparation Agent** resolves these challenges through a **closed-loop engineering architecture**. Rather than functioning as a passive chatbot, the system analyzes candidate evidence across resumes, hands-on coding drills, and multi-turn technical interviews. It identifies competency gaps, computes an explainable **Next-Best-Action (NBA)**, adapts question difficulty turn-by-turn, and uses provider-agnostic LLM fallbacks with retrieval-grounded prompts designed to reduce hallucinations.
 
 ---
 
@@ -38,7 +38,7 @@ The **AI Career Preparation Agent** resolves these challenges through an **auton
   - *Docker Sandbox (`DockerSandboxExecutor`):* Containerized execution with `--read-only` root filesystem, dropped capabilities (`ALL`), unprivileged user (`1000:1000`), network isolation (`none`), and memory limits (256MB).
   - *Local Process Jail (`ProcessSandboxExecutor`):* Ephemeral directory sandbox with strict secret scrubbing (stripping `GEMINI_API_KEY`, `DATABASE_URL`, `JWT_SECRET`), bounded standard streams, hard process kill timeouts (3s), and resource quotas.
 - **Server-Side Hidden Test Case Evaluation:** Automatically compiles solutions against private unit tests and assert constraints without exposing test inputs or expected outputs to untrusted clients.
-- **Zero Server-Side `exec()` / `eval()`:** Untrusted user code is strictly prohibited from executing within the FastAPI server process, guaranteeing immunity against remote code execution (RCE) vulnerabilities.
+- **No Server-Process `exec()` / `eval()`:** Untrusted user code is executed outside the FastAPI server process, reducing remote code execution (RCE) risk. Strong OS-level isolation requires `DockerSandboxExecutor` (enforced in production); note that Render free containers lack a Docker daemon so code execution fails closed there.
 - **Live Terminal & Telemetry Drawer:** Embedded terminal in Skill Arena displaying standard output, standard error, execution time in milliseconds, memory consumption, exit codes, and test pass/fail breakdowns.
 
 ### 3. Deterministic ATS Resume Scanner
@@ -326,21 +326,24 @@ Open your browser and navigate to `http://localhost:5173`.
 | `API_V1_STR` | String | `/api` | Root prefix for all REST API endpoints. |
 | `SECRET_KEY` | String | *Required* | Minimum 32-character high-entropy secret for HMAC-SHA256 JWT tokens. |
 | `ALGORITHM` | String | `HS256` | Cryptographic algorithm for JWT session tokens. |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | Integer | `1440` | JWT expiration duration in minutes (24 hours). |
-| `DATABASE_URL` | String | `sqlite:///./career_agent.db` | SQLAlchemy database connection URI. |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | Integer | `10080` | JWT expiration duration in minutes (default 7 days; lower in high-security deployments). |
+| `DATABASE_URL` | String | `sqlite:///./career_agent.db` | SQLAlchemy database connection URI (use PostgreSQL in production for persistent multi-deploy storage). |
 | `CORS_ORIGINS` | Comma-delimited | `http://localhost:5173,...` | Allowed client origins for CORS browser security. |
 | `GEMINI_API_KEY` | String | *Optional* | Google Gemini API key for question generation & RAG context. |
-| `GROQ_API_KEY` | String | *Optional* | Groq API key for low-latency LPU inference. |
-| `OPENAI_API_KEY` | String | *Optional* | OpenAI API key for evaluation and ATS resume analysis. |
+| `GROQ_API_KEY` | String | *Optional* | Groq API key for low-latency inference. |
+| `OPENAI_API_KEY` | String | *Optional* | OpenAI API key (optional embeddings / compatible endpoint). |
 | `NVIDIA_API_KEY` | String | *Optional* | NVIDIA NIM API key for hiring committee synthesis. |
-| `ENABLE_SCHEDULER` | Boolean | `true` | Enables/disables asyncio background reminder worker. |
+| `TOKEN_ENCRYPTION_KEY` | String | *Required w/ GitHub OAuth* | >=32-character secret for encrypting OAuth tokens at rest (Fernet). |
+| `REDIS_URL` | String | *Optional* | Redis URI for distributed rate limiting (falls back to in-memory per-process limiter when unset). |
+| `ENABLE_SCHEDULER` | Boolean | `true` | Enables/disables `asyncio.create_task` background reminder worker. |
 | `SCHEDULER_INTERVAL_SECONDS` | Integer | `60` | Background cycle frequency in seconds. |
-| `EMAIL_MODE` | String | `development` | Toggle between `development` (console preview), `smtp`, or `resend`. |
-| `SMTP_HOST` | String | `smtp.gmail.com` | Outbound mail server hostname (when using SMTP mode). |
+| `EMAIL_PROVIDER` | String | `smtp` | Email delivery provider (`smtp` or `development` console preview). |
+| `SMTP_HOST` | String | *Optional* | Outbound mail server hostname (when using SMTP). |
 | `SMTP_PORT` | Integer | `587` | Outbound mail server port. |
 | `SMTP_USER` | String | *Optional* | Outbound mail authentication username. |
 | `SMTP_PASSWORD` | String | *Optional* | Outbound mail application password. |
-| `RESEND_API_KEY` | String | *Optional* | Resend REST API key for production transactional delivery. |
+| `LOW_MEMORY_MODE` | Boolean | `false` | Disables local PyTorch/Whisper model loading for 512MB RAM containers. |
+| `AI_MAX_OUTPUT_TOKENS` | Integer | `4096` | Upper bound for LLM output tokens per request. |
 
 ### Frontend Configuration (`.env`)
 
@@ -413,7 +416,12 @@ Before deploying to production (Docker, Render, AWS, or DigitalOcean), verify th
   - `X-Frame-Options: DENY`
   - `X-XSS-Protection: 1; mode=block`
   - `Referrer-Policy: strict-origin-when-cross-origin`
-- **Zero Hardcoded Secrets:** All secret keys and sensitive endpoints are externalized into environment variables.
+- **No Hardcoded Production Secrets:** Production secrets (`SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, SMTP and LLM keys) are externalized into environment variables and validated at startup. (Dev-only demo seeding is gated strictly behind non-production flags.)
+
+## ⚠️ Known Production Limitations
+- **Render Free Tier Persistence:** `render.yaml` currently uses `plan: free` with SQLite and no persistent disk. Configure managed PostgreSQL (`postgresql+psycopg://...`) or a persistent disk before storing real user data in production.
+- **Render Free Tier Memory / Sandbox:** Local Whisper/PyTorch models are disabled in low-memory mode (`LOW_MEMORY_MODE=true` / `RENDER=true`), and Docker-in-Docker code execution is unavailable without a Docker daemon (fails closed with `SANDBOX_ERROR`).
+- **Interactive API Docs:** `/docs`, `/redoc`, and `/openapi.json` are intentionally disabled when `ENVIRONMENT=production`.
 
 ---
 

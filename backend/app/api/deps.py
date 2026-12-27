@@ -129,14 +129,9 @@ def require_role(allowed_roles: list[str]):
     normalized_allowed = {r.lower().strip() for r in allowed_roles}
 
     def role_checker(current_user: User = Depends(get_current_user)) -> User:
+        # Strictly trust account_role (RBAC field), never the free-text target job title `role`.
         acct_role = (getattr(current_user, "account_role", "candidate") or "candidate").lower().strip()
-        legacy_role = (getattr(current_user, "role", "") or "").lower().strip()
-        if (
-            acct_role == "admin"
-            or legacy_role == "admin"
-            or acct_role in normalized_allowed
-            or legacy_role in normalized_allowed
-        ):
+        if acct_role == "admin" or acct_role in normalized_allowed:
             return current_user
 
         raise HTTPException(

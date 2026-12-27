@@ -26,14 +26,29 @@ venv
 .venv
 env
 
-# Local SQLite databases
+# Local SQLite databases and WAL/SHM sidecars
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 *.sqlite
+*.sqlite-wal
+*.sqlite-shm
 *.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 
 # Local interview recordings media (mounted via persistent volume in production)
 storage/recordings/*
 !storage/recordings/.gitkeep
+backend/storage/recordings/*
+!backend/storage/recordings/.gitkeep
+*.webm
+*.mp4
+*.mkv
+*.wav
+*.ogg
+*.mp3
 
 # Unit and integration test files (not needed in production runtime container)
 tests/
@@ -48,3 +63,5 @@ idp_report_latex/
 PROTOCOL_SHIELD_PROJECT_BLUEPRINT.md
 brain/
 .system_generated/
+scratch/
+unpacked_sources/

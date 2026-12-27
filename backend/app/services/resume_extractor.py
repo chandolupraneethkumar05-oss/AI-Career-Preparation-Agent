@@ -211,11 +211,15 @@ class DocumentResumeExtractor(BaseResumeExtractor):
 
         pages_text = []
         try:
+            if len(doc) > 30:
+                raise ResumeExtractionError("PDF exceeds maximum supported page limit (30 pages).", "PDF_TOO_LARGE")
             for page_idx in range(len(doc)):
                 page = doc[page_idx]
                 page_text = page.get_text("text") or ""
                 if page_text.strip():
                     pages_text.append(page_text)
+        except ResumeExtractionError:
+            raise
         except Exception:
             raise ResumeExtractionError("Error reading PDF page contents.", "PDF_READ_ERROR")
         finally:
@@ -228,8 +232,16 @@ class DocumentResumeExtractor(BaseResumeExtractor):
             raise ResumeExtractionError("python-docx engine is not available on this server.", "ENGINE_MISSING")
 
         try:
+            import zipfile
             stream = io.BytesIO(file_bytes)
+            with zipfile.ZipFile(stream, "r") as zf:
+                infos = zf.infolist()
+                if len(infos) > 500 or sum(i.file_size for i in infos) > 50 * 1024 * 1024:
+                    raise ResumeExtractionError("DOCX archive exceeds safe uncompressed size limits.", "DOCX_TOO_LARGE")
+            stream.seek(0)
             doc = docx.Document(stream)
+        except ResumeExtractionError:
+            raise
         except Exception:
             raise ResumeExtractionError("Failed to parse DOCX document. The file may be corrupted.", "CORRUPT_DOCX")
 

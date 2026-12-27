@@ -451,7 +451,7 @@ def complete_github_repo_connect(
 @router.post(
     "/sync-public",
     response_model=GitHubJobResponse,
-    dependencies=[Depends(enforce_rate_limit(max_requests=6, window_seconds=60, prefix="gh_sync_public"))],
+    dependencies=[Depends(enforce_rate_limit(max_requests=6, window_seconds=60, prefix="gh_sync_public", per_user=True))],
 )
 def connect_and_sync_public_repos(
     username: Optional[str] = Query(None, max_length=128, description="Optional GitHub username if not already linked"),
@@ -462,12 +462,23 @@ def connect_and_sync_public_repos(
     One-click consent to import & analyze PUBLIC repositories only (zero write scope needed).
     Uses stored encrypted token if already connected, otherwise reads public repos by username.
     """
+    import re
     conn = db.query(GitHubConnection).filter(GitHubConnection.user_id == current_user.id).first()
     resolved_username = (username or (conn.github_username if conn else None) or current_user.github_username or "").strip()
     if not resolved_username:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Please provide a GitHub username or sign in with GitHub first.",
+        )
+    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", resolved_username):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid GitHub username format.",
+        )
+    if conn and conn.access_token_encrypted and conn.include_private and conn.github_username and resolved_username.lower() != conn.github_username.lower():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Disconnect your active private-repo GitHub OAuth connection before syncing a different public username.",
         )
 
     now = _utc_now()
@@ -511,7 +522,7 @@ def connect_and_sync_public_repos(
 @router.post(
     "/sync",
     response_model=GitHubJobResponse,
-    dependencies=[Depends(enforce_rate_limit(max_requests=6, window_seconds=60, prefix="gh_sync"))],
+    dependencies=[Depends(enforce_rate_limit(max_requests=6, window_seconds=60, prefix="gh_sync", per_user=True))],
 )
 def trigger_github_sync(
     payload: GitHubSyncRequest,
@@ -642,6 +653,8 @@ def analyze_repositories_batch(
     db: Session = Depends(get_db),
 ):
     """Queues up to 10 selected repositories for project-review & question generation."""
+    from ...services.ai.usage_guard import check_ai_quota
+    check_ai_quota(current_user.id, feature="github_repo_analyze")
     repos = db.query(GitHubRepository).filter(
         GitHubRepository.user_id == current_user.id,
         GitHubRepository.id.in_(payload.repo_ids),
@@ -676,6 +689,8 @@ def analyze_repository(
     db: Session = Depends(get_db),
 ):
     """Triggers or re-runs the project-review agent on a single repository."""
+    from ...services.ai.usage_guard import check_ai_quota
+    check_ai_quota(current_user.id, feature="github_repo_analyze")
     repo = db.query(GitHubRepository).filter(
         GitHubRepository.id == repo_id,
         GitHubRepository.user_id == current_user.id,

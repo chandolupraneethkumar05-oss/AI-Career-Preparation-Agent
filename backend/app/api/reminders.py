@@ -10,6 +10,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Path, Header
 from sqlalchemy.orm import Session
 
+from ..core.security import enforce_rate_limit
 from ..db.database import get_db
 from ..db.models import ReminderPreference, ReminderLog, User
 from ..schemas.reminder import (
@@ -111,8 +112,16 @@ def get_reminder_status(
     return reminder_service.get_reminder_status(user_id=effective_user_id, db=db)
 
 
-@router.post("/test", response_model=ReminderTestResponse)
-@router.post("/test/{user_id}", response_model=ReminderTestResponse)
+@router.post(
+    "/test",
+    response_model=ReminderTestResponse,
+    dependencies=[Depends(enforce_rate_limit(max_requests=10, window_seconds=3600, prefix="rem_test", per_user=True, user_max_requests=5))],
+)
+@router.post(
+    "/test/{user_id}",
+    response_model=ReminderTestResponse,
+    dependencies=[Depends(enforce_rate_limit(max_requests=10, window_seconds=3600, prefix="rem_test", per_user=True, user_max_requests=5))],
+)
 def test_reminder(
     req: Optional[ReminderTestRequest] = None,
     user_id: Optional[str] = None,

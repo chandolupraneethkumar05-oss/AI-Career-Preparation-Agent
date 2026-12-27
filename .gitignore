@@ -26,10 +26,17 @@ __pycache__/
 venv/
 env/
 
-# SQLite databases & test databases
+# SQLite databases, WAL/SHM sidecars & test databases
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 *.sqlite
+*.sqlite-wal
+*.sqlite-shm
 *.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 career_agent.db
 backend/career_agent.db
 test_ci.db

@@ -171,7 +171,8 @@ class AIOrchestrator:
         )
 
     def get_ai_status(self) -> AIStatusResponse:
-        """Returns live status of the AI subsystem."""
+        """Returns live status of the AI subsystem including sanitized provider telemetry."""
+        from ...core.logging_config import ai_metrics_tracker
         self.llm_service = get_general_llm_service()
         return AIStatusResponse(
             status="operational",
@@ -179,7 +180,8 @@ class AIOrchestrator:
             embedding_provider=self.retrieval_service.embedding_service.__class__.__name__,
             total_knowledge_chunks=len(self.knowledge_chunks),
             supported_languages=["en", "te", "hi", "es"],
-            rag_active=True
+            rag_active=True,
+            metrics=ai_metrics_tracker.get_metrics(),
         )
 
 

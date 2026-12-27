@@ -40,10 +40,14 @@ class RetrievalService:
         try:
             from ....db.database import SessionLocal
             from ....db.models import InterviewExperience
+            from sqlalchemy.orm import selectinload
             with SessionLocal() as db:
-                approved_exps = db.query(InterviewExperience).filter(
-                    InterviewExperience.moderation_status == "APPROVED"
-                ).all()
+                approved_exps = (
+                    db.query(InterviewExperience)
+                    .options(selectinload(InterviewExperience.questions))
+                    .filter(InterviewExperience.moderation_status == "APPROVED")
+                    .all()
+                )
 
                 chunks = []
                 for exp in approved_exps:

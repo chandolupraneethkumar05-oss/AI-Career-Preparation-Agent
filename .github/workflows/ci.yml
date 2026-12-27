@@ -8,6 +8,23 @@ on:
 
 jobs:
   # ----------------------------------------------------------------------------
+  # Job 0: Lightweight Secret Scanning
+  # ----------------------------------------------------------------------------
+  secret-scan:
+    name: Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Scan tracked files for accidental credential patterns
+        run: |
+          if git grep -nE "(AIza[0-9A-Za-z_-]{25,}|AQ\.[0-9A-Za-z_-]{25,}|gsk_[0-9A-Za-z]{25,}|nvapi-[0-9A-Za-z_-]{25,}|sk-proj-[0-9A-Za-z_-]{30,}|ghp_[0-9A-Za-z]{25,}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY)" -- ':!*.lock' ':!*package-lock.json' ':!.env.example' ':!backend/.env.example'; then
+            echo "ERROR: Potential credential pattern detected in tracked files."
+            exit 1
+          fi
+          echo "Secret scan passed."
+
+  # ----------------------------------------------------------------------------
   # Job 1: Backend Automated Test Suite
   # ----------------------------------------------------------------------------
   backend-tests:

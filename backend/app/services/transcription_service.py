@@ -39,6 +39,13 @@ def get_whisper_model(model_size: str = "tiny"):
     """
     global _WHISPER_MODEL
     if _WHISPER_MODEL is None:
+        # Guard against OOM on 512MB Render free-tier or explicit low-memory containers
+        low_mem = os.getenv("LOW_MEMORY_MODE", "").lower() in ("1", "true", "yes")
+        is_render_free = os.getenv("RENDER", "").lower() in ("1", "true", "yes") and os.getenv("ENABLE_WHISPER_ON_RENDER", "").lower() not in ("1", "true", "yes")
+        if low_mem or is_render_free:
+            raise TranscriptionError(
+                "Server-side Whisper ASR is disabled in low-memory mode. Please use browser speech recognition."
+            )
         try:
             from faster_whisper import WhisperModel
             logger.info(f"Initializing faster-whisper ('{model_size}', device='cpu', compute_type='int8')...")

@@ -8,7 +8,7 @@ import base64
 import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 
@@ -69,10 +69,23 @@ class GitHubAPIClient:
         return headers
 
     def _check_error(self, resp: httpx.Response, context: str) -> None:
+        if 300 <= resp.status_code < 400:
+            raise GitHubAPIError(
+                f"GitHub resource moved or redirected (HTTP {resp.status_code}) while {context}.",
+                status_code=resp.status_code,
+            )
         if resp.status_code in (403, 429):
             remaining = resp.headers.get("X-RateLimit-Remaining", "")
             retry_after = resp.headers.get("Retry-After", "")
-            if resp.status_code == 429 or remaining == "0" or retry_after:
+            body_lower = (resp.text or "")[:500].lower()
+            if (
+                resp.status_code == 429
+                or remaining == "0"
+                or retry_after
+                or "secondary rate limit" in body_lower
+                or "abuse detection" in body_lower
+                or "api rate limit exceeded" in body_lower
+            ):
                 raise GitHubAPIError(
                     f"GitHub API rate limit reached while {context}. Please retry later.",
                     status_code=resp.status_code,
@@ -112,7 +125,8 @@ class GitHubAPIClient:
                     "&visibility=public&affiliation=owner,collaborator"
                 )
         elif username:
-            url = f"{GITHUB_API_BASE}/users/{username}/repos?per_page=100&sort=pushed&direction=desc&type=owner"
+            safe_user = quote(username.strip(), safe="")
+            url = f"{GITHUB_API_BASE}/users/{safe_user}/repos?per_page=100&sort=pushed&direction=desc&type=owner"
         else:
             raise GitHubAPIError("GitHub token or username is required to list repositories.", status_code=400)
 
@@ -138,7 +152,7 @@ class GitHubAPIClient:
         return repos
 
     async def get_branch_head_sha(self, owner: str, repo: str, branch: str) -> Optional[str]:
-        url = f"{GITHUB_API_BASE}/repos/{owner}/{repo}/branches/{branch}"
+        url = f"{GITHUB_API_BASE}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/branches/{quote(branch, safe='/')}"
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.get(url, headers=self._headers())
             if resp.status_code == 404:
@@ -149,7 +163,7 @@ class GitHubAPIClient:
             return str(commit.get("sha")) if isinstance(commit, dict) and commit.get("sha") else None
 
     async def get_repo_languages(self, owner: str, repo: str) -> Dict[str, int]:
-        url = f"{GITHUB_API_BASE}/repos/{owner}/{repo}/languages"
+        url = f"{GITHUB_API_BASE}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/languages"
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.get(url, headers=self._headers())
             if resp.status_code == 404:
@@ -166,7 +180,7 @@ class GitHubAPIClient:
         max_entries: int = 800,
     ) -> Tuple[List[Dict[str, Any]], bool]:
         """Returns (tree_entries, truncated)."""
-        url = f"{GITHUB_API_BASE}/repos/{owner}/{repo}/git/trees/{tree_sha}?recursive=1"
+        url = f"{GITHUB_API_BASE}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/git/trees/{quote(tree_sha, safe='')}?recursive=1"
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.get(url, headers=self._headers())
             if resp.status_code in (404, 409):
@@ -183,7 +197,7 @@ class GitHubAPIClient:
 
     async def get_readme(self, owner: str, repo: str, max_bytes: int = 12000) -> Tuple[Optional[str], Optional[str]]:
         """Returns (readme_filename, truncated_utf8_text)."""
-        url = f"{GITHUB_API_BASE}/repos/{owner}/{repo}/readme"
+        url = f"{GITHUB_API_BASE}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/readme"
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.get(url, headers=self._headers())
             if resp.status_code == 404:
@@ -209,12 +223,17 @@ class GitHubAPIClient:
     ) -> Optional[str]:
         """Fetches a single text file with strict size cap; returns None for binaries/oversized/missing."""
         safe_path = path.lstrip("/")
-        url = f"{GITHUB_API_BASE}/repos/{owner}/{repo}/contents/{safe_path}"
+        if ".." in safe_path.split("/"):
+            return None
+        url = f"{GITHUB_API_BASE}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/contents/{quote(safe_path, safe='/')}"
         params = {"ref": ref} if ref else None
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.get(url, headers=self._headers(), params=params)
             if resp.status_code in (403, 404):
-                if resp.status_code == 403 and resp.headers.get("X-RateLimit-Remaining") == "0":
+                if resp.status_code == 403 and (
+                    resp.headers.get("X-RateLimit-Remaining") == "0"
+                    or resp.headers.get("Retry-After")
+                ):
                     self._check_error(resp, f"fetching file {path} in {owner}/{repo}")
                 return None
             self._check_error(resp, f"fetching file {path} in {owner}/{repo}")

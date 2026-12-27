@@ -182,8 +182,15 @@ def get_approved_experiences(
             )
         )
 
+    from sqlalchemy.orm import selectinload
     total_count = query.count()
-    experiences = query.order_by(InterviewExperience.created_at.desc()).offset(offset).limit(limit).all()
+    experiences = (
+        query.options(selectinload(InterviewExperience.questions))
+        .order_by(InterviewExperience.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
 
     return {
         "total": total_count,
@@ -198,9 +205,14 @@ def get_user_experiences(
     user_id: str
 ) -> List[Dict[str, Any]]:
     """Fetches all experiences submitted by a specific user regardless of status."""
-    records = db.query(InterviewExperience).filter(
-        InterviewExperience.user_id == user_id
-    ).order_by(InterviewExperience.created_at.desc()).all()
+    from sqlalchemy.orm import selectinload
+    records = (
+        db.query(InterviewExperience)
+        .options(selectinload(InterviewExperience.questions))
+        .filter(InterviewExperience.user_id == user_id)
+        .order_by(InterviewExperience.created_at.desc())
+        .all()
+    )
 
     return [format_experience_dict(exp, current_user_id=user_id) for exp in records]
 

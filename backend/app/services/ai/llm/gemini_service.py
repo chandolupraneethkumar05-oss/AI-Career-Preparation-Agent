@@ -140,6 +140,7 @@ class GeminiLLMService:
                                 self.model = model_name  # Pin successful model
                                 out_text = parts[0]["text"]
                                 record_ai_usage(f"gemini:{model_name}", safe_prompt, out_text)
+                                ai_metrics_tracker.record_success(f"gemini:{model_name}", latency_ms)
                                 return out_text
             except urllib.error.HTTPError as http_err:
                 err_body = ""

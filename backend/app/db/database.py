@@ -47,11 +47,15 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
         try:
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.execute("PRAGMA busy_timeout=5000")
-            if settings.SQLITE_ENABLE_WAL and ":memory:" not in (settings.DATABASE_URL or ""):
-                try:
-                    cursor.execute("PRAGMA journal_mode=WAL")
-                except sqlite3.OperationalError:
-                    pass
+            if settings.SQLITE_ENABLE_WAL:
+                # Only enable WAL on file-backed SQLite connections (skip :memory:)
+                db_list = cursor.execute("PRAGMA database_list").fetchall()
+                main_file = next((row[2] for row in db_list if row[1] == "main"), "")
+                if main_file:
+                    try:
+                        cursor.execute("PRAGMA journal_mode=WAL")
+                    except sqlite3.OperationalError:
+                        pass
         finally:
             cursor.close()
 

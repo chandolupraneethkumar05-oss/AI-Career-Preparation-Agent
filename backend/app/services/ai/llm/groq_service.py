@@ -120,6 +120,7 @@ class GroqLLMService:
                     content = choices[0]["message"].get("content")
                     if content:
                         record_ai_usage(f"groq:{self.model}", safe_prompt, str(content))
+                        ai_metrics_tracker.record_success(f"groq:{self.model}", latency_ms)
                     return content
         return None
 

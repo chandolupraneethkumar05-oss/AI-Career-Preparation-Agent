@@ -111,6 +111,7 @@ class SemanticAnswerEvaluator:
                 sim = float(np.dot(embeddings[0], embeddings[1]))
                 return max(0.0, min(1.0, sim))
             except (Exception, MemoryError) as e:
+                global _MODEL_INSTANCE
                 logger.warning(f"Error computing neural similarity: {e}. Using fallback.")
                 _MODEL_INSTANCE = "fallback_tfidf"
 

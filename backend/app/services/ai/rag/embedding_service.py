@@ -101,7 +101,7 @@ class APIEmbeddingService(BaseEmbeddingService):
             return self._fallback.embed_text(text)
         try:
             from openai import OpenAI
-            client = OpenAI(api_key=self.api_key)
+            client = OpenAI(api_key=self.api_key, timeout=15.0)
             res = client.embeddings.create(input=text, model="text-embedding-3-small")
             return res.data[0].embedding
         except Exception:
@@ -112,7 +112,7 @@ class APIEmbeddingService(BaseEmbeddingService):
             return self._fallback.embed_batch(texts)
         try:
             from openai import OpenAI
-            client = OpenAI(api_key=self.api_key)
+            client = OpenAI(api_key=self.api_key, timeout=15.0)
             res = client.embeddings.create(input=texts, model="text-embedding-3-small")
             return [d.embedding for d in res.data]
         except Exception:

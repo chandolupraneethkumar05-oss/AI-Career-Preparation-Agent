@@ -332,10 +332,12 @@ class ProactiveReminderService:
                 "drill_prompt": f"Practice prompt generated for {custom_payload.get('targetRole', user.target_role)}.",
                 "subject": f"🔥 Proactive Practice Drill: {custom_payload.get('weakSkill', 'Career Preparation')}"
             }
-            recipient = custom_payload.get("email") or pref.email
-            role = custom_payload.get("targetRole") or user.target_role
-            name = custom_payload.get("candidateName") or user.name
-            streak = custom_payload.get("currentStreak", user.streak)
+            # Security: never allow arbitrary third-party SMTP relay via test reminders.
+            # Always deliver test reminders strictly to the authenticated user's own address.
+            recipient = (user.email or pref.email or "").strip()
+            role = str(custom_payload.get("targetRole") or user.target_role or "Software Engineer")[:120]
+            name = str(custom_payload.get("candidateName") or user.name or "Candidate")[:120]
+            streak = int(custom_payload.get("currentStreak", user.streak) or 0)
         else:
             drill_info = self.generate_personalized_reminder(user_id, db)
             recipient = pref.email

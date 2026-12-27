@@ -60,8 +60,21 @@ async def analyze_resume(
 
     if file:
         filename = file.filename or "uploaded_resume.pdf"
+        max_resume_bytes = 10 * 1024 * 1024
         try:
-            file_bytes = await file.read()
+            chunks = []
+            total = 0
+            while True:
+                chunk = await file.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_resume_bytes:
+                    raise HTTPException(status_code=413, detail="Uploaded resume file exceeds maximum allowed size (10 MB).")
+                chunks.append(chunk)
+            file_bytes = b"".join(chunks)
+        except HTTPException:
+            raise
         except Exception:
             logger.exception("Failed to read uploaded resume file")
             raise HTTPException(status_code=400, detail="Failed to read uploaded file.")
@@ -76,14 +89,16 @@ async def analyze_resume(
 
     check_ai_quota(effective_user_id, feature="resume_analyze")
     try:
+        import asyncio
         with acquire_ai_slot(effective_user_id):
-            result = resume_analysis_service.analyze_resume_document(
+            result = await asyncio.to_thread(
+                resume_analysis_service.analyze_resume_document,
                 file_bytes=file_bytes,
                 filename=filename,
                 target_role=effective_role,
                 job_description=effective_job_desc,
                 user_id=effective_user_id,
-                db=db
+                db=db,
             )
         return result
     except HTTPException:

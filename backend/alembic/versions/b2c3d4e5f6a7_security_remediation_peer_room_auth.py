@@ -6,7 +6,8 @@ Create Date: 2026-12-26 19:22:00.000000
 
 Adds peer_room_sessions ownership, hashed room access token, and expiration columns
 plus missing indexes in an idempotent, PostgreSQL- and SQLite-compatible migration.
-Also ensures fresh databases running `alembic upgrade head` can create all ORM tables cleanly.
+Note: On fresh empty databases, schema creation is performed by app startup (create_all + stamp)
+before subsequent Alembic revisions run.
 """
 from typing import Sequence, Union
 
@@ -38,6 +39,8 @@ def upgrade() -> None:
     conn = op.get_bind()
     insp = sa.inspect(conn)
 
+    if insp.has_table("reminder_logs") and _has_index(conn, "reminder_logs", "uq_reminder_logs_user_date"):
+        op.drop_index("uq_reminder_logs_user_date", table_name="reminder_logs")
     if insp.has_table("peer_room_sessions"):
         with op.batch_alter_table("peer_room_sessions", schema=None) as batch_op:
             if not _has_column(conn, "peer_room_sessions", "owner_id"):
@@ -62,6 +65,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     conn = op.get_bind()
     insp = sa.inspect(conn)
+    if insp.has_table("reminder_logs") and _has_index(conn, "reminder_logs", "uq_reminder_logs_user_date"):
+        op.drop_index("uq_reminder_logs_user_date", table_name="reminder_logs")
     if insp.has_table("peer_room_sessions"):
         for idx_name in (
             "ix_peer_room_sessions_expires_at",

@@ -33,13 +33,13 @@ def upgrade() -> None:
     if insp.has_table("resume_analyses"):
         new_ra_cols = [
             ("impact_metrics_count", sa.Column("impact_metrics_count", sa.Integer(), nullable=True)),
-            ("used_custom_jd", sa.Column("used_custom_jd", sa.Boolean(), nullable=True, server_default=sa.text("0"))),
-            ("is_role_aligned", sa.Column("is_role_aligned", sa.Boolean(), nullable=True, server_default=sa.text("1"))),
+            ("used_custom_jd", sa.Column("used_custom_jd", sa.Boolean(), nullable=True, server_default=sa.false())),
+            ("is_role_aligned", sa.Column("is_role_aligned", sa.Boolean(), nullable=True, server_default=sa.true())),
             ("score_basis", sa.Column("score_basis", sa.Text(), nullable=True)),
             ("recalculated_from_role", sa.Column("recalculated_from_role", sa.String(length=64), nullable=True)),
             ("generation_source", sa.Column("generation_source", sa.String(length=64), nullable=True, server_default=sa.text("'local_knowledge_base'"))),
-            ("used_external_api", sa.Column("used_external_api", sa.Boolean(), nullable=True, server_default=sa.text("0"))),
-            ("is_local_fallback", sa.Column("is_local_fallback", sa.Boolean(), nullable=True, server_default=sa.text("1"))),
+            ("used_external_api", sa.Column("used_external_api", sa.Boolean(), nullable=True, server_default=sa.false())),
+            ("is_local_fallback", sa.Column("is_local_fallback", sa.Boolean(), nullable=True, server_default=sa.true())),
             ("provider_name", sa.Column("provider_name", sa.String(length=128), nullable=True, server_default=sa.text("'local-deterministic-rubric'"))),
             ("provider_label", sa.Column("provider_label", sa.String(length=128), nullable=True, server_default=sa.text("'Local Deterministic Rubric & Knowledge Base'"))),
             ("generation_notice", sa.Column("generation_notice", sa.Text(), nullable=True)),

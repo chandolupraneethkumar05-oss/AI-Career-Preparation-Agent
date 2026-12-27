@@ -72,3 +72,4 @@ class AIStatusResponse(BaseModel):
     total_knowledge_chunks: int
     supported_languages: List[str]
     rag_active: bool
+    metrics: Optional[Dict[str, Any]] = None

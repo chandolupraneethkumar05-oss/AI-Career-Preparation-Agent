@@ -172,17 +172,30 @@ ${bullets.map(b => `- **Tailored:** ${b.tailored}\n  - *Original draft:* "${b.or
    * Opens a print dialog formatted with clean archival CSS for 1-click PDF download
    */
   printScholarlyDocument(tailoredData) {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      alert('Please enable popups to export printable document.');
-      return;
-    }
+    const escapeHtml = (value) =>
+      String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const safeName = escapeHtml(tailoredData?.candidateName || 'Candidate');
+    const safeRole = escapeHtml(tailoredData?.targetRole || '');
+    const safeEmail = escapeHtml(tailoredData?.candidateEmail || '');
+    const safeSummary = escapeHtml(tailoredData?.executiveSummary || '');
+    const safeSkills = Array.isArray(tailoredData?.allOptimizedSkills)
+      ? tailoredData.allOptimizedSkills.map((s) => escapeHtml(s)).join(', ')
+      : '';
+    const safeBullets = Array.isArray(tailoredData?.bulletTransformations)
+      ? tailoredData.bulletTransformations.map((b) => `<li>${escapeHtml(b?.tailored || '')}</li>`).join('')
+      : '';
 
     const htmlContent = `
 <!DOCTYPE html>
 <html>
 <head>
-  <title>${tailoredData.candidateName} — ${tailoredData.targetRole} CV</title>
+  <title>${safeName} — ${safeRole} CV</title>
   <style>
     @page { size: A4; margin: 20mm 15mm; }
     body {
@@ -244,9 +257,9 @@ ${bullets.map(b => `- **Tailored:** ${b.tailored}\n  - *Original draft:* "${b.or
   </style>
 </head>
 <body>
-  <h1>${tailoredData.candidateName.toUpperCase()}</h1>
+  <h1>${safeName.toUpperCase()}</h1>
   <div class="header-sub">
-    ${tailoredData.targetRole} &bull; ${tailoredData.candidateEmail} &bull; Candidate Portfolio & Credentials
+    ${safeRole} &bull; ${safeEmail} &bull; Candidate Portfolio &amp; Credentials
   </div>
 
   <div class="notice-box">
@@ -254,28 +267,39 @@ ${bullets.map(b => `- **Tailored:** ${b.tailored}\n  - *Original draft:* "${b.or
   </div>
 
   <h2>Professional Summary</h2>
-  <p>${tailoredData.executiveSummary}</p>
+  <p>${safeSummary}</p>
 
   <h2>Core Technical Competencies</h2>
   <div class="skills-block">
-    ${tailoredData.allOptimizedSkills.join(', ')}
+    ${safeSkills}
   </div>
 
   <h2>Targeted Technical Contributions</h2>
   <ul>
-    ${tailoredData.bulletTransformations.map(b => `<li>${b.tailored}</li>`).join('')}
+    ${safeBullets}
   </ul>
-
-  <script>
-    window.onload = function() {
-      window.print();
-    };
-  </script>
 </body>
 </html>
 `;
 
-    printWindow.document.write(htmlContent);
-    printWindow.document.close();
+    // Render inside a sandboxed hidden iframe to avoid popup hijacking or untrusted HTML execution
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('sandbox', 'allow-modals');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+    iframe.onload = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        setTimeout(() => iframe.remove(), 1000);
+      }
+    };
+    iframe.srcdoc = htmlContent;
   }
 };

@@ -601,12 +601,29 @@ def reset_password(
             detail="Candidate account associated with this reset token was not found.",
         )
 
+    # Atomically consume this exact token FIRST (prevents TOCTOU double-redemption under concurrency)
+    consumed_rows = (
+        db.query(PasswordReset)
+        .filter(
+            PasswordReset.id == reset_row.id,
+            PasswordReset.token_hash == token_hash,
+            PasswordReset.used == False,  # noqa: E712
+        )
+        .update({"used": True}, synchronize_session=False)
+    )
+    if consumed_rows != 1:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The password reset token is invalid, expired, or has already been used. Please request a new one.",
+        )
+
     # Update password hash and bump token_version to invalidate all prior JWTs
     user.hashed_password = hash_password(request.new_password)
     current_tv = getattr(user, "token_version", 1)
     user.token_version = (current_tv if current_tv is not None else 1) + 1
 
-    # Atomically consume this token and all outstanding reset tokens for this account
+    # Also invalidate any other outstanding reset tokens for this account
     db.query(PasswordReset).filter(
         PasswordReset.email == reset_row.email,
         PasswordReset.used == False,  # noqa: E712
@@ -1116,6 +1133,16 @@ def complete_github_oauth(
     if not user:
         user = db.query(User).filter(User.email == verified_email).first()
 
+    expected_role = state_claims.get("expected_role")
+    if user and expected_role:
+        expected = str(expected_role).strip().lower()
+        actual = _effective_account_role(user)
+        if expected in VALID_ACCOUNT_ROLES and actual != expected:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Role mismatch: this account is registered as '{actual}', not '{expected}'.",
+            )
+
     if user:
         if not user.github_id:
             user.github_id = gh_id
@@ -1168,15 +1195,14 @@ def complete_github_oauth(
         db.refresh(user)
         logger.info("New candidate account created via GitHub OAuth: user_id=%s", user_id)
 
-    expected_role = state_claims.get("expected_role")
-    if expected_role:
-        expected = str(expected_role).strip().lower()
-        actual = _effective_account_role(user)
-        if expected in VALID_ACCOUNT_ROLES and actual != expected:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Role mismatch: this account is registered as '{actual}', not '{expected}'.",
-            )
+        if expected_role:
+            expected = str(expected_role).strip().lower()
+            actual = _effective_account_role(user)
+            if expected in VALID_ACCOUNT_ROLES and actual != expected:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Role mismatch: this account is registered as '{actual}', not '{expected}'.",
+                )
 
     token = _issue_session_token(user, is_demo=False)
     return TokenResponse(

@@ -71,7 +71,7 @@ export default function DashboardPage() {
   const calculatedStreak = useMemo(() => activityService.calculateCurrentStreak(userActivities), [userActivities]);
   const hasPracticedToday = useMemo(() => activityService.hasPracticedToday(userActivities), [userActivities]);
   const [liveProgress, setLiveProgress] = useState(null);
-  const streakCount = liveProgress?.current_streak ?? user?.streak ?? calculatedStreak ?? 0;
+  const streakCount = liveProgress?.current_streak ?? calculatedStreak ?? 0;
 
   const [atsData, setAtsData] = useState(() => storageService.getATSResult(user?.id));
   const [liveSkillProfile, setLiveSkillProfile] = useState(() => storageService.getSkillProfile(user?.id));
@@ -90,9 +90,9 @@ export default function DashboardPage() {
   }, [user?.id, user?.targetRole]);
 
   useEffect(() => {
+    if (!user?.id) return;
     let mounted = true;
-    const currentUserId = user?.id || 'usr_candidate';
-    skillApi.getSkillProfile(currentUserId)
+    skillApi.getSkillProfile(user.id)
       .then((data) => {
         if (mounted && data) {
           setLiveSkillProfile(data);
@@ -108,8 +108,9 @@ export default function DashboardPage() {
   const [liveNextAction, setLiveNextAction] = useState(() => agentDecisionEngine.getNextBestAction());
 
   useEffect(() => {
+    if (!user?.id) return;
     let mounted = true;
-    const userId = user?.id || 'usr_candidate';
+    const userId = user.id;
     recommendationApi.getNextBestAction(userId)
       .then((data) => {
         if (mounted && data) {
@@ -129,7 +130,7 @@ export default function DashboardPage() {
         if (import.meta.env.DEV) console.debug('[DashboardPage] live dashboard progress fetch error:', err);
       });
     return () => { mounted = false; };
-  }, [user]);
+  }, [user?.id, user?.targetRole]);
 
   const activeNextAction = liveNextAction || agentDecisionEngine.getNextBestAction();
   const nextHeadline = activeNextAction?.headline || activeNextAction?.title || 'System Design Fundamentals';
@@ -138,15 +139,29 @@ export default function DashboardPage() {
   const nextRoute = activeNextAction?.route || '/skill-arena';
   const nextPrimarySkill = activeNextAction?.primary_skill || activeNextAction?.primarySkill || 'Distributed Caching';
 
-  // Real ATS Metrics
-  const hasAts = Boolean(atsData && (atsData.ats_score !== undefined || atsData.overallScore !== undefined));
-  const atsScore = hasAts ? (atsData.ats_score ?? atsData.overallScore) : null;
+  // Real ATS Metrics (backend DashboardProgress takes priority over localStorage cache)
+  const localAtsScore = atsData?.ats_score ?? atsData?.overallScore ?? null;
+  const backendAtsScore = liveProgress?.ats_score ?? null;
+  const atsScore = backendAtsScore !== null ? backendAtsScore : localAtsScore;
+  const hasAts = atsScore !== null && atsScore !== undefined;
 
-  // Real Interview History & Readiness Metrics
-  const hasInterviews = Array.isArray(history) && history.length > 0;
+  // Real Interview History & Readiness Metrics (strictly from persisted records; never assumed)
+  const backendInterviewCount = typeof liveProgress?.interviews_count === 'number' ? liveProgress.interviews_count : null;
+  const hasInterviews = backendInterviewCount !== null
+    ? backendInterviewCount > 0
+    : (Array.isArray(history) && history.length > 0);
+  const scoredHistory = Array.isArray(history) ? history.filter((b) => typeof b?.score === 'number') : [];
   const currentReadiness = hasInterviews
-    ? (liveSkillProfile?.overall_readiness ?? liveSkillProfile?.overallReadiness ?? Math.round(history.reduce((a, b) => a + (b.score || 0), 0) / history.length))
-    : (session.summaryResult?.scores?.overall || null);
+    ? (typeof liveProgress?.readiness_percentage === 'number'
+        ? liveProgress.readiness_percentage
+        : (typeof liveSkillProfile?.overall_readiness === 'number'
+            ? liveSkillProfile.overall_readiness
+            : (typeof liveSkillProfile?.overallReadiness === 'number'
+                ? liveSkillProfile.overallReadiness
+                : (scoredHistory.length > 0
+                    ? Math.round(scoredHistory.reduce((a, b) => a + b.score, 0) / scoredHistory.length)
+                    : null))))
+    : (typeof session.summaryResult?.scores?.overall === 'number' ? session.summaryResult.scores.overall : null);
 
   // User details
   const firstName = user?.name ? user.name.split(' ')[0] : 'Candidate';
@@ -161,8 +176,9 @@ export default function DashboardPage() {
     if (session?.answers && session.answers.length > 0) {
       session.answers.forEach((ans, idx) => {
         const rawAns = ans.answerText || ans.answer || '';
-        const rawScore = ans.evaluation?.scores?.overall ?? (ans.score != null ? ans.score / 10 : 7.5);
-        const score = Math.round(rawScore <= 10 ? rawScore * 10 : rawScore);
+        const rawScore = ans.evaluation?.scores?.overall ?? (typeof ans.score === 'number' ? ans.score / 10 : null);
+        if (rawScore === null && !ans.skipped && !rawAns.includes('[Skipped by candidate]')) return;
+        const score = rawScore !== null ? Math.round(rawScore <= 10 ? rawScore * 10 : rawScore) : 0;
         const isSkipped = Boolean(ans.skipped) || rawAns.includes('[Skipped by candidate]') || (score === 0 && !rawAns);
         const skillName = ans.skill || ans.topic || ans.category || `Question ${idx + 1}`;
 
@@ -215,56 +231,63 @@ export default function DashboardPage() {
     setShowEditProfileModal(false);
   };
 
-  // Daily Goals / Habit Tracking state
-  const [habits, setHabits] = useState(() => {
-    return [
-      {
-        id: 'mock_interview',
-        title: 'Daily Practice Session',
-        subtitle: 'Complete 1 calibrated interview scenario',
-        xpReward: 30,
-        completed: hasPracticedToday,
-        route: '/interview-setup'
-      },
-      {
-        id: 'skill_arena',
-        title: 'Targeted Skill Drill',
-        subtitle: 'Review & resolve 1 high-priority gap',
-        xpReward: 20,
-        completed: userActivities.some(a => a.type === 'challenge_completed' && a.date === new Date().toISOString().split('T')[0]),
-        route: '/skill-arena'
-      },
-      {
-        id: 'ats_check',
-        title: 'ATS Resume Calibration',
-        subtitle: 'Verify resume match score against target JD',
-        xpReward: 15,
-        completed: Boolean(atsData),
-        route: '/ats'
-      }
-    ];
-  });
+  // Daily Goals / Habit Tracking state (synced from backend persisted records)
+  const practicedTodayVerified = liveProgress?.practiced_today ?? hasPracticedToday;
+  const challengeTodayVerified = useMemo(() => {
+    const todayIso = new Date().toISOString().split('T')[0];
+    const recentActs = Array.isArray(liveProgress?.recent_activities) ? liveProgress.recent_activities : [];
+    if (recentActs.some((a) => a.type === 'challenge_completed' && String(a.timestamp || '').startsWith(todayIso))) {
+      return true;
+    }
+    return userActivities.some((a) => a.type === 'challenge_completed' && a.date === todayIso);
+  }, [liveProgress, userActivities]);
+
+  const [manualHabitOverrides, setManualHabitOverrides] = useState({});
+  const habits = useMemo(() => [
+    {
+      id: 'mock_interview',
+      title: 'Daily Practice Session',
+      subtitle: 'Complete 1 calibrated interview scenario',
+      xpReward: 30,
+      completed: manualHabitOverrides.mock_interview ?? Boolean(practicedTodayVerified),
+      route: '/interview-setup'
+    },
+    {
+      id: 'skill_arena',
+      title: 'Targeted Skill Drill',
+      subtitle: 'Review & resolve 1 high-priority gap',
+      xpReward: 20,
+      completed: manualHabitOverrides.skill_arena ?? Boolean(challengeTodayVerified),
+      route: '/skill-arena'
+    },
+    {
+      id: 'ats_check',
+      title: 'ATS Resume Calibration',
+      subtitle: 'Verify resume match score against target JD',
+      xpReward: 15,
+      completed: manualHabitOverrides.ats_check ?? Boolean(hasAts),
+      route: '/ats'
+    }
+  ], [manualHabitOverrides, practicedTodayVerified, challengeTodayVerified, hasAts]);
 
   const toggleHabit = (id, xpReward) => {
-    setHabits(prev => prev.map(h => {
-      if (h.id === id) {
-        const nextState = !h.completed;
-        if (nextState) {
-          addXP(xpReward);
-          activityService.logActivity({
-            type: 'habit_completed',
-            habitId: id,
-            xp: xpReward,
-            date: new Date().toISOString().split('T')[0]
-          });
-        }
-        return { ...h, completed: nextState };
-      }
-      return h;
-    }));
+    const target = habits.find((h) => h.id === id);
+    if (!target) return;
+    const nextState = !target.completed;
+    setManualHabitOverrides((prev) => ({ ...prev, [id]: nextState }));
+    if (nextState) {
+      addXP(xpReward);
+      activityService.logActivity({
+        type: 'habit_completed',
+        habitId: id,
+        xp: xpReward,
+        date: new Date().toISOString().split('T')[0]
+      });
+    }
   };
 
-  const completedHabitsCount = habits.filter(h => h.completed).length;
+  const completedHabitsCount = habits.filter((h) => h.completed).length;
+  const dailyGoalPercent = habits.length > 0 ? Math.round((completedHabitsCount / habits.length) * 100) : 0;
 
   // Real Practice Hours (sourced strictly from backend tracked session/answer/arena durations)
   const practiceMinutes = Number(liveProgress?.practice_minutes_logged ?? 0);
@@ -284,8 +307,8 @@ export default function DashboardPage() {
         id: item.id || `hist-${idx}`,
         title: item.role || `${userRole} Mock Interview`,
         subtitle: `${item.date || 'Recent'} • ${item.type || 'Comprehensive'}`,
-        score: item.score || 80,
-        assessment: (item.score || 80) >= 75 ? 'Strong performance' : 'Needs practice'
+        score: typeof item.score === 'number' ? item.score : null,
+        assessment: typeof item.score === 'number' ? (item.score >= 75 ? 'Strong performance' : 'Needs practice') : 'Pending score'
       }));
     }
     return [];
@@ -358,7 +381,7 @@ export default function DashboardPage() {
           <div className="flex items-center gap-2.5 flex-wrap pt-1">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 shadow-2xs">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />
-              <span>{currentReadiness !== null ? `${currentReadiness}% Overall Readiness` : '85% Target Readiness'}</span>
+              <span>{currentReadiness !== null ? `${currentReadiness}% Overall Readiness` : 'Readiness Uncalibrated'}</span>
             </span>
 
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 shadow-2xs">
@@ -370,7 +393,7 @@ export default function DashboardPage() {
 
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 shadow-2xs">
               <Target className="w-3.5 h-3.5 text-emerald-600" />
-              <span>{practicePercent}% Daily Goal Met</span>
+              <span>{dailyGoalPercent}% Daily Goal Met</span>
             </span>
           </div>
 

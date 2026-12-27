@@ -146,6 +146,7 @@ class NvidiaLLMService:
                             if content and str(content).strip():
                                 self.model = model_name
                                 record_ai_usage(f"nvidia:{model_name}", safe_prompt, str(content))
+                                ai_metrics_tracker.record_success(f"nvidia:{model_name}", latency_ms)
                                 return content
             except urllib.error.HTTPError as http_err:
                 err_body = ""

@@ -416,6 +416,13 @@ class Settings(BaseModel):
                     "[CONFIG WARNING] SMTP_HOST is not configured in production; "
                     "self-service password reset emails will return HTTP 503 until configured."
                 )
+            if (self.GITHUB_CLIENT_ID or "").strip() and (self.GITHUB_CLIENT_SECRET or "").strip():
+                enc_key = (os.getenv("TOKEN_ENCRYPTION_KEY") or "").strip()
+                if not enc_key or enc_key.lower() in _INSECURE_DEV_SECRETS or len(enc_key) < 32 or len(set(enc_key)) < 8:
+                    logger.warning(
+                        "[CONFIG WARNING] TOKEN_ENCRYPTION_KEY should be set to a strong >=32-character secret "
+                        "when GitHub OAuth is configured in production (GitHub repo connect fails closed until set)."
+                    )
 
 
 settings = Settings()

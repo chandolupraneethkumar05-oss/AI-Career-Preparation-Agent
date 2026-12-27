@@ -23,7 +23,7 @@ export default function GitHubConsentModal({
     try {
       // Option 1: Public repos only (safe default, zero write scope)
       if (!includePrivate) {
-        if (oauthConfigured && !usernameInput.trim()) {
+        if (oauthConfigured) {
           sessionStorage.setItem('talentpath_oauth_flow', 'github_connect');
           sessionStorage.setItem('talentpath_oauth_redirect', '/projects');
           const { authorize_url } = await githubApi.startConnect({

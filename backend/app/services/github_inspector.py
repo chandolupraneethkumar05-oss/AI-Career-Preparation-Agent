@@ -196,8 +196,23 @@ def extract_dependencies_from_files(files: Dict[str, str]) -> List[str]:
                 pkg = re.split(r"[=<>!~\[\s;]", line, maxsplit=1)[0]
                 add(pkg)
         elif base == "pyproject.toml":
-            for m in re.finditer(r'"([A-Za-z0-9_.\-]+)(?:[=<>!~\[\s].*)?"', content):
-                add(m.group(1))
+            try:
+                import tomllib
+                parsed = tomllib.loads(content)
+                for dep in (parsed.get("project", {}).get("dependencies") or []):
+                    pkg = re.split(r"[=<>!~\[\s;]", str(dep), maxsplit=1)[0]
+                    add(pkg)
+                for group in (parsed.get("project", {}).get("optional-dependencies") or {}).values():
+                    for dep in (group or []):
+                        pkg = re.split(r"[=<>!~\[\s;]", str(dep), maxsplit=1)[0]
+                        add(pkg)
+                poetry_deps = parsed.get("tool", {}).get("poetry", {}).get("dependencies") or {}
+                if isinstance(poetry_deps, dict):
+                    for pkg in poetry_deps.keys():
+                        if str(pkg).lower() != "python":
+                            add(str(pkg))
+            except Exception:
+                pass
         elif base == "go.mod":
             for line in content.splitlines():
                 m = re.match(r"^\s*([a-zA-Z0-9._/\-]+)\s+v\d+", line)
@@ -319,7 +334,10 @@ def inspect_repository_deterministically(
         sec_score -= 10
     if not has_gitignore:
         sec_score -= 4
-    if not has_env_example and any("env" in c.lower() for c in key_files.values()):
+    if not has_env_example and any(
+        re.search(r"\b(os\.getenv|os\.environ|process\.env|getenv\(|ENV\[)", c)
+        for c in key_files.values()
+    ):
         sec_score -= 3
     if not has_manifest:
         sec_score -= 3

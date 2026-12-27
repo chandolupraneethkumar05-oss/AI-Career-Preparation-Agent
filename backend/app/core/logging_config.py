@@ -123,11 +123,17 @@ class AIMetricsTracker:
         self._lock = threading.Lock()
         self._total_requests = 0
         self._provider_calls: Dict[str, int] = {}
+        self._provider_successes: Dict[str, int] = {}
         self._provider_failures: Dict[str, int] = {}
+        self._provider_timeouts: Dict[str, int] = {}
+        self._provider_rate_limits: Dict[str, int] = {}
+        self._provider_latency_ms_total: Dict[str, float] = {}
+        self._provider_latency_samples: Dict[str, int] = {}
         self._provider_tokens_in: Dict[str, int] = {}
         self._provider_tokens_out: Dict[str, int] = {}
         self._estimated_cost_usd = 0.0
         self._fallback_count = 0
+        self._last_provider_used: Optional[str] = None
 
     def record_call(
         self,
@@ -146,15 +152,29 @@ class AIMetricsTracker:
             if estimated_cost_usd:
                 self._estimated_cost_usd += float(estimated_cost_usd)
 
+    def record_success(self, provider: str, latency_ms: float = 0.0):
+        with self._lock:
+            self._provider_successes[provider] = self._provider_successes.get(provider, 0) + 1
+            if latency_ms and latency_ms > 0:
+                self._provider_latency_ms_total[provider] = self._provider_latency_ms_total.get(provider, 0.0) + float(latency_ms)
+                self._provider_latency_samples[provider] = self._provider_latency_samples.get(provider, 0) + 1
+            self._last_provider_used = provider
+
     def record_failure(self, provider: str, error: str):
+        err_str = str(error)
+        err_lower = err_str.lower()
         with self._lock:
             self._provider_failures[provider] = self._provider_failures.get(provider, 0) + 1
+            if "timeout" in err_lower or "timed out" in err_lower:
+                self._provider_timeouts[provider] = self._provider_timeouts.get(provider, 0) + 1
+            if "429" in err_lower or "rate limit" in err_lower or "rate_limit" in err_lower:
+                self._provider_rate_limits[provider] = self._provider_rate_limits.get(provider, 0) + 1
         cid = correlation_id_ctx.get("-")
         logger = logging.getLogger("ai_telemetry")
         logger.warning(
             "AI Provider Failure: %s failed with %s",
             provider,
-            redact_sensitive_data(str(error)),
+            redact_sensitive_data(err_str),
             extra={"event": "ai_failure", "provider": provider, "correlation_id": cid},
         )
 
@@ -164,14 +184,24 @@ class AIMetricsTracker:
 
     def get_metrics(self) -> Dict[str, Any]:
         with self._lock:
+            avg_latency_ms = {
+                p: round(self._provider_latency_ms_total[p] / n, 1)
+                for p, n in self._provider_latency_samples.items()
+                if n > 0
+            }
             return {
                 "total_requests": self._total_requests,
                 "provider_calls": dict(self._provider_calls),
+                "provider_successes": dict(self._provider_successes),
                 "provider_failures": dict(self._provider_failures),
+                "timeout_counts": dict(self._provider_timeouts),
+                "rate_limit_counts": dict(self._provider_rate_limits),
+                "avg_latency_ms": avg_latency_ms,
                 "tokens_in": dict(self._provider_tokens_in),
                 "tokens_out": dict(self._provider_tokens_out),
                 "estimated_cost_usd": round(self._estimated_cost_usd, 6),
                 "fallbacks_invoked": self._fallback_count,
+                "last_provider_used": self._last_provider_used,
             }
 
 

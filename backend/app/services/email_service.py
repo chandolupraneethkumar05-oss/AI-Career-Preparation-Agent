@@ -182,8 +182,18 @@ class BaseEmailService(ABC):
         Builds a high-impact, branded responsive HTML email template.
         Matches the Purple + Cyan futuristic SaaS aesthetic.
         """
+        import html as _html
+        safe_candidate_name = _html.escape(str(candidate_name or "Candidate"), quote=True)
+        safe_target_role = _html.escape(str(target_role or "Software Engineer"), quote=True)
+        safe_drill_title = _html.escape(str(drill_title or "Daily Practice Drill"), quote=True)
+        safe_drill_prompt = _html.escape(str(drill_prompt or ""), quote=True)
+        safe_primary_skill = _html.escape(str(primary_skill or "Core Competency"), quote=True)
+        raw_cta = str(cta_url or "http://localhost:5173/daily-challenge").strip()
+        if not raw_cta.lower().startswith(("http://", "https://")):
+            raw_cta = "http://localhost:5173/daily-challenge"
+        safe_cta_url = _html.escape(raw_cta, quote=True)
         streak_badge = (
-            f"🔥 {current_streak}-Day Streak Active"
+            f"🔥 {int(current_streak)}-Day Streak Active"
             if current_streak > 0
             else "🔥 Start Your Streak Today!"
         )
@@ -227,10 +237,10 @@ class BaseEmailService(ABC):
           <tr>
             <td style="padding: 28px 32px 16px;">
               <p style="margin: 0 0 14px; font-size: 15px; line-height: 1.6; color: #E2E8F0;">
-                Hi <strong style="color: #FFFFFF;">{candidate_name}</strong>,
+                Hi <strong style="color: #FFFFFF;">{safe_candidate_name}</strong>,
               </p>
               <p style="margin: 0; font-size: 14px; line-height: 1.6; color: #94A3B8;">
-                Your autonomous AI Career Coach noticed your daily career preparation is still pending for your target role: <strong style="color: #06B6D4;">{target_role}</strong>. Completing one focused 5-minute drill today protects your consistency and strengthens high-yield competencies.
+                Your AI Career Coach noticed your daily career preparation is still pending for your target role: <strong style="color: #06B6D4;">{safe_target_role}</strong>. Completing one focused 5-minute drill today protects your consistency and strengthens high-yield competencies.
               </p>
             </td>
           </tr>
@@ -240,13 +250,13 @@ class BaseEmailService(ABC):
                 <tr>
                   <td>
                     <div style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; color: #A78BFA; margin-bottom: 6px;">
-                      Targeted Focus: {primary_skill}
+                      Targeted Focus: {safe_primary_skill}
                     </div>
                     <h2 style="margin: 0 0 10px; font-size: 16px; font-weight: 800; color: #FFFFFF;">
-                      {drill_title}
+                      {safe_drill_title}
                     </h2>
                     <p style="margin: 0; font-size: 14px; line-height: 1.6; color: #CBD5E1; font-style: italic;">
-                      "{drill_prompt}"
+                      "{safe_drill_prompt}"
                     </p>
                   </td>
                 </tr>
@@ -255,7 +265,7 @@ class BaseEmailService(ABC):
           </tr>
           <tr>
             <td align="center" style="padding: 0 32px 32px;">
-              <a href="{cta_url}" style="display: inline-block; padding: 14px 32px; background: linear-gradient(135deg, #7C3AED 0%, #06B6D4 100%); color: #FFFFFF; font-size: 14px; font-weight: 800; text-decoration: none; border-radius: 10px; box-shadow: 0 8px 20px rgba(124, 58, 237, 0.35); letter-spacing: 0.3px;">
+              <a href="{safe_cta_url}" style="display: inline-block; padding: 14px 32px; background: linear-gradient(135deg, #7C3AED 0%, #06B6D4 100%); color: #FFFFFF; font-size: 14px; font-weight: 800; text-decoration: none; border-radius: 10px; box-shadow: 0 8px 20px rgba(124, 58, 237, 0.35); letter-spacing: 0.3px;">
                 Solve Today's Conceptual Drill (+50 XP) &rarr;
               </a>
               <div style="margin-top: 12px; font-size: 12px; color: #64748B;">
