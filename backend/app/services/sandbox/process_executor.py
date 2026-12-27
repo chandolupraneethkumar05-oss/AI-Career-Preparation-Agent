@@ -71,8 +71,10 @@ def _build_dev_sandbox_wrapper(script_filename: str, memory_mb: int, cpu_timeout
         f"    resource.setrlimit(resource.RLIMIT_FSIZE, ({16 * 1024 * 1024}, {16 * 1024 * 1024}))\n"
         f"    if hasattr(resource, 'RLIMIT_AS'):\n"
         f"        resource.setrlimit(resource.RLIMIT_AS, ({mem_bytes}, {mem_bytes}))\n"
-        f"    if hasattr(resource, 'RLIMIT_NPROC'):\n"
-        f"        resource.setrlimit(resource.RLIMIT_NPROC, ({max(16, int(pids_limit))}, {max(16, int(pids_limit))}))\n"
+        # NOTE: Intentionally omit RLIMIT_NPROC in the dev-only process wrapper:
+        # on Linux it is enforced UID-wide (not per-process), which breaks child
+        # subprocesses on shared runners/CI. Real per-container PID caps (pids_limit)
+        # are enforced by DockerSandboxExecutor via cgroups.
         "except Exception:\n"
         "    pass\n"
         "def _blocked_network(*args, **kwargs):\n"

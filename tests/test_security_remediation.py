@@ -605,15 +605,34 @@ class TestDatabaseReliability:
         try:
             src_db = _BACKEND_DIR / "career_agent.db"
             dst_db = Path(tmp_dir) / "test_copy.db"
-            shutil.copy2(src_db, dst_db)
-
-            # Remove any stale _alembic_tmp_* in the TEMP copy only
-            con = sqlite3.connect(str(dst_db))
-            for (tbl,) in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '_alembic_tmp_%'").fetchall():
-                con.execute(f"DROP TABLE IF EXISTS {tbl}")
-            con.commit()
-            user_count_before = con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-            con.close()
+            if src_db.exists():
+                shutil.copy2(src_db, dst_db)
+                # Remove any stale _alembic_tmp_* in the TEMP copy only
+                con = sqlite3.connect(str(dst_db))
+                for (tbl,) in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '_alembic_tmp_%'").fetchall():
+                    con.execute(f"DROP TABLE IF EXISTS {tbl}")
+                con.commit()
+                user_count_before = con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+                con.close()
+            else:
+                # Fresh CI checkout (career_agent.db is gitignored): build a minimal
+                # pre-migration schema so the real b2c3d4e5f6a7 upgrade is still tested.
+                con = sqlite3.connect(str(dst_db))
+                con.execute(
+                    "CREATE TABLE users (id VARCHAR(64) PRIMARY KEY, email VARCHAR(255))"
+                )
+                con.execute(
+                    "INSERT INTO users (id, email) VALUES ('mig-u1', 'mig@example.com')"
+                )
+                con.execute(
+                    "CREATE TABLE peer_room_sessions (id VARCHAR(64) PRIMARY KEY, status VARCHAR(32))"
+                )
+                con.execute(
+                    "CREATE TABLE reminder_logs (id INTEGER PRIMARY KEY, user_id VARCHAR(64), reminder_date VARCHAR(32))"
+                )
+                con.commit()
+                user_count_before = 1
+                con.close()
 
             cfg = Config(str(_BACKEND_DIR / "alembic.ini"))
             cfg.set_main_option("script_location", str(_BACKEND_DIR / "alembic"))
