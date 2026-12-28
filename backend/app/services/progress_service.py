@@ -76,56 +76,60 @@ def get_dashboard_progress(db: Session, user_id: str) -> DashboardProgressRespon
     if not user:
         raise ValueError(f"User {user_id} not found")
 
-    # Interviews metrics
-    interviews = (
-        db.query(Interview)
+    # SQL-aggregated interview metrics (avoids loading full ORM rows & JSON blobs into RAM)
+    from sqlalchemy import func
+    stats_row = (
+        db.query(func.count(Interview.id), func.avg(Interview.overall_score))
         .filter(Interview.user_id == user_id)
-        .order_by(desc(Interview.created_at))
-        .all()
+        .first()
     )
-    interview_count = len(interviews)
-    avg_score = round(sum(i.overall_score for i in interviews) / interview_count, 1) if interview_count > 0 else 0.0
+    interview_count = int(stats_row[0] or 0) if stats_row else 0
+    avg_score = round(float(stats_row[1] or 0.0), 1) if interview_count > 0 else 0.0
 
-    # Real tracked practice time (no double-counting within the same interview session)
-    answer_secs_by_session: Dict[str, float] = {}
-    for (sess_id, secs) in (
-        db.query(InterviewAnswer.session_id, InterviewAnswer.time_spent_seconds)
-        .filter(InterviewAnswer.user_id == user_id)
-        .all()
-    ):
-        val = max(0.0, min(float(secs or 0), 3600.0))
-        if val > 0:
-            answer_secs_by_session[sess_id] = answer_secs_by_session.get(sess_id, 0.0) + val
+    # Real tracked practice time via SQL grouped sums (no double-counting within the same session)
+    answer_secs_by_session: Dict[str, float] = {
+        sess_id: min(float(total or 0.0), 7200.0)
+        for (sess_id, total) in (
+            db.query(InterviewAnswer.session_id, func.sum(InterviewAnswer.time_spent_seconds))
+            .filter(InterviewAnswer.user_id == user_id, InterviewAnswer.time_spent_seconds > 0)
+            .group_by(InterviewAnswer.session_id)
+            .all()
+        )
+    }
 
-    recording_secs_by_session: Dict[str, float] = {}
-    for (sess_id, secs) in (
-        db.query(InterviewRecording.session_id, InterviewRecording.duration_seconds)
-        .filter(InterviewRecording.user_id == user_id)
-        .all()
-    ):
-        val = max(0.0, min(float(secs or 0), 7200.0))
-        if val > 0:
-            recording_secs_by_session[sess_id] = max(recording_secs_by_session.get(sess_id, 0.0), val)
+    recording_secs_by_session: Dict[str, float] = {
+        sess_id: min(float(max_dur or 0.0), 7200.0)
+        for (sess_id, max_dur) in (
+            db.query(InterviewRecording.session_id, func.max(InterviewRecording.duration_seconds))
+            .filter(InterviewRecording.user_id == user_id, InterviewRecording.duration_seconds > 0)
+            .group_by(InterviewRecording.session_id)
+            .all()
+        )
+    }
 
     total_practice_seconds = 0.0
-    for interview in interviews:
-        ans_secs = answer_secs_by_session.get(interview.id, 0.0)
-        rec_secs = recording_secs_by_session.get(interview.id, 0.0)
+    for (iv_id, started_at, completed_at) in (
+        db.query(Interview.id, Interview.started_at, Interview.completed_at)
+        .filter(Interview.user_id == user_id)
+        .all()
+    ):
+        ans_secs = answer_secs_by_session.get(iv_id, 0.0)
+        rec_secs = recording_secs_by_session.get(iv_id, 0.0)
         if ans_secs > 0:
-            total_practice_seconds += min(ans_secs, 7200.0)
+            total_practice_seconds += ans_secs
         elif rec_secs > 0:
             total_practice_seconds += rec_secs
-        elif interview.started_at and interview.completed_at:
-            delta = (interview.completed_at - interview.started_at).total_seconds()
+        elif started_at and completed_at:
+            delta = (completed_at - started_at).total_seconds()
             if 0 < delta <= 7200:
                 total_practice_seconds += delta
 
-    for (secs,) in (
-        db.query(SkillArenaAttempt.time_spent_seconds)
-        .filter(SkillArenaAttempt.user_id == user_id)
-        .all()
-    ):
-        total_practice_seconds += max(0.0, min(float(secs or 0), 7200.0))
+    arena_total = (
+        db.query(func.coalesce(func.sum(SkillArenaAttempt.time_spent_seconds), 0))
+        .filter(SkillArenaAttempt.user_id == user_id, SkillArenaAttempt.time_spent_seconds > 0)
+        .scalar()
+    )
+    total_practice_seconds += max(0.0, float(arena_total or 0.0))
 
     practice_minutes_logged = round(total_practice_seconds / 60.0, 1)
     practice_hours_logged = round(total_practice_seconds / 3600.0, 2)

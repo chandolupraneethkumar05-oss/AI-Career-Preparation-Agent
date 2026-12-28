@@ -162,3 +162,28 @@ def test_resume_extractor_blocks_docx_zip_bomb():
     with pytest.raises(ResumeExtractionError) as exc:
         extractor._extract_docx(buf.getvalue())
     assert exc.value.code == "DOCX_TOO_LARGE"
+
+
+def test_github_evidence_file_grounding_strips_unverified_paths():
+    from backend.app.services.github_agent_service import _normalize_improvements, _normalize_questions
+
+    valid = {"README.md", "src/app.py"}
+    imps = _normalize_improvements(
+        [
+            {"title": "Real", "recommendation": "Fix it", "evidence_file": "src/app.py"},
+            {"title": "Fake", "recommendation": "Fix it", "evidence_file": "src/hallucinated.py"},
+        ],
+        valid_paths=valid,
+    )
+    assert imps[0]["evidence_file"] == "src/app.py"
+    assert imps[1]["evidence_file"] is None
+
+    qs = _normalize_questions(
+        [
+            {"question_text": "Why does src/app.py use FastAPI?", "evidence_file": "src/app.py"},
+            {"question_text": "Why does ghost/file.py exist here?", "evidence_file": "ghost/file.py"},
+        ],
+        valid_paths=valid,
+    )
+    assert qs[0]["evidence_file"] == "src/app.py"
+    assert qs[1]["evidence_file"] == ""

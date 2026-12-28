@@ -607,7 +607,7 @@ Generate 3-4 concise, concrete improvements and 4-5 focused implementation-based
         return None, classify_provider("local-deterministic-analyzer")
 
 
-def _normalize_improvements(items: Any) -> List[Dict[str, Any]]:
+def _normalize_improvements(items: Any, valid_paths: Optional[set] = None) -> List[Dict[str, Any]]:
     result: List[Dict[str, Any]] = []
     if not isinstance(items, list):
         return result
@@ -623,11 +623,14 @@ def _normalize_improvements(items: Any) -> List[Dict[str, Any]]:
         sev = str(it.get("severity") or "medium").lower()
         eff = str(it.get("effort") or "medium").lower()
         imp = str(it.get("impact") or "medium").lower()
+        raw_ev = str(it["evidence_file"]).strip()[:256] if it.get("evidence_file") else None
+        if raw_ev and valid_paths is not None and raw_ev not in valid_paths:
+            raw_ev = None
         result.append({
             "category": str(it.get("category") or "Architecture")[:32],
             "severity": sev if sev in valid_sev else "medium",
             "title": title[:180],
-            "evidence_file": str(it["evidence_file"])[:256] if it.get("evidence_file") else None,
+            "evidence_file": raw_ev,
             "issue": issue[:600] or title,
             "recommendation": rec[:800],
             "effort": eff if eff in valid_sev else "medium",
@@ -636,7 +639,7 @@ def _normalize_improvements(items: Any) -> List[Dict[str, Any]]:
     return result
 
 
-def _normalize_questions(items: Any) -> List[Dict[str, Any]]:
+def _normalize_questions(items: Any, valid_paths: Optional[set] = None) -> List[Dict[str, Any]]:
     result: List[Dict[str, Any]] = []
     if not isinstance(items, list):
         return result
@@ -653,11 +656,14 @@ def _normalize_questions(items: Any) -> List[Dict[str, Any]]:
         pts = it.get("expected_points")
         if not isinstance(pts, list):
             pts = []
+        raw_ev = str(it.get("evidence_file") or "").strip()[:256]
+        if raw_ev and valid_paths is not None and raw_ev not in valid_paths:
+            raw_ev = ""
         result.append({
             "question_text": qtext[:800],
             "category": cat if cat in valid_cats else "implementation",
             "difficulty": diff if diff in valid_diff else "Intermediate",
-            "evidence_file": str(it.get("evidence_file") or "")[:256],
+            "evidence_file": raw_ev,
             "evidence_detail": str(it.get("evidence_detail") or "")[:500],
             "why_asked": str(it.get("why_asked") or "")[:400],
             "expected_points": [str(p)[:240] for p in pts[:5] if str(p).strip()],
@@ -745,16 +751,37 @@ async def analyze_single_repository(
             key_files=key_files,
         )
 
+        inspection["stats"]["tree_truncated"] = bool(tree_truncated)
+        valid_paths = {str(e.get("path") or "") for e in tree if isinstance(e, dict) and e.get("path")}
+        valid_paths.update(key_files.keys())
+        if readme_name:
+            valid_paths.add(readme_name)
+
         # LLM review (hardened) with deterministic local fallback
         llm_data, provenance = await _run_llm_review(repo, target_role, inspection, readme_text, key_files)
         local_fallback = _build_local_fallback_synthesis(repo, inspection, key_files, target_role)
 
+        trunc_notice_item = (
+            [{
+                "category": "Coverage",
+                "severity": "low",
+                "title": "Partial Repository Tree Inspected",
+                "evidence_file": None,
+                "issue": "This repository's file tree exceeded the inspection cap (800 entries or GitHub API limit).",
+                "recommendation": "Interpret missing-file hygiene checks (tests, CI, docs) with this partial-scan notice in mind.",
+                "effort": "low",
+                "impact": "low",
+            }]
+            if tree_truncated
+            else []
+        )
+
         if llm_data and provenance["used_external_api"]:
-            project_summary = str(llm_data.get("project_summary") or local_fallback["project_summary"]).strip()
-            architecture_overview = str(llm_data.get("architecture_overview") or local_fallback["architecture_overview"]).strip()
-            llm_improvements = _normalize_improvements(llm_data.get("improvements"))
+            project_summary = str(llm_data.get("project_summary") or local_fallback["project_summary"]).strip()[:1200]
+            architecture_overview = str(llm_data.get("architecture_overview") or local_fallback["architecture_overview"]).strip()[:1500]
+            llm_improvements = _normalize_improvements(llm_data.get("improvements"), valid_paths=valid_paths)
             # Merge deterministic hygiene checks + LLM implementation improvements (dedupe by title)
-            merged_improvements = list(inspection["improvements"])
+            merged_improvements = list(trunc_notice_item) + list(inspection["improvements"])
             existing_titles = {im["title"].lower() for im in merged_improvements}
             for im in llm_improvements:
                 if im["title"].lower() not in existing_titles:
@@ -766,14 +793,14 @@ async def analyze_single_repository(
             ][:5]
             if not resume_bullets:
                 resume_bullets = local_fallback["resume_bullets"]
-            questions = _normalize_questions(llm_data.get("interview_questions"))
+            questions = _normalize_questions(llm_data.get("interview_questions"), valid_paths=valid_paths)
             if not questions:
                 questions = local_fallback["interview_questions"]
             prov_notice = None
         else:
             project_summary = local_fallback["project_summary"]
             architecture_overview = local_fallback["architecture_overview"]
-            merged_improvements = list(inspection["improvements"])
+            merged_improvements = list(trunc_notice_item) + list(inspection["improvements"])
             resume_bullets = local_fallback["resume_bullets"]
             questions = local_fallback["interview_questions"]
             provenance = classify_provider("local-deterministic-analyzer")
