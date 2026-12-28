@@ -92,3 +92,51 @@ def test_alembic_upgrade_head_creates_all_tables_on_empty_db():
             assert col in ra_cols
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_peer_room_deliver_local_vs_cross_replica_pubsub():
+    from backend.app.api.routes.peer_room import _deliver_to_peer
+    from backend.app.services.peer_room_service import PeerRoom
+
+    fake = _FakePubSubRedis()
+    redis_client.set_redis_client(fake)
+    try:
+        sent_local = []
+
+        class _FakeWS:
+            async def send_json(self, payload):
+                sent_local.append(payload)
+
+        # Case 1: Candidate IS local -> direct delivery, zero Redis publish
+        room_local = PeerRoom(room_id="RELAY-LOCAL", role="Backend Engineer", difficulty="Intermediate")
+        room_local.candidate = {"ws": _FakeWS()}
+        assert asyncio.run(_deliver_to_peer(room_local, "interviewer", {"type": "code_sync", "code": "x = 1"})) is True
+        assert sent_local == [{"type": "code_sync", "code": "x = 1"}]
+        assert fake.published == []
+
+        # Case 2: Candidate is on ANOTHER replica -> published to Redis Pub/Sub channel
+        room_remote = PeerRoom(room_id="RELAY-REMOTE", role="Backend Engineer", difficulty="Intermediate")
+        room_remote.candidate = None
+        assert asyncio.run(_deliver_to_peer(room_remote, "interviewer", {"type": "signal_offer", "sdp": "v=0"})) is True
+        assert len(fake.published) == 1
+        channel, raw_msg = fake.published[0]
+        assert channel == "peer_room:RELAY-REMOTE"
+
+        # Another replica's dispatcher delivers it cleanly
+        peer_replica_received = []
+
+        async def _remote_handler(payload):
+            peer_replica_received.append(payload)
+
+        other_disp = pubsub.RoomEventDispatcher(instance_id="replica-2")
+        other_disp.register("RELAY-REMOTE", "candidate", _remote_handler)
+        assert asyncio.run(other_disp.handle_raw_message(raw_msg)) is True
+        assert peer_replica_received == [{"type": "signal_offer", "sdp": "v=0"}]
+
+        # Listener stays inert when injected client has no .pubsub()
+        async def _check_listener():
+            assert pubsub.ensure_pubsub_listener(asyncio.get_running_loop()) is False
+
+        asyncio.run(_check_listener())
+    finally:
+        redis_client.reset_redis_client()

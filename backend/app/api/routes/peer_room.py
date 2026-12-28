@@ -20,6 +20,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel, Field
 
+from ...core.pubsub import ensure_pubsub_listener, publish_room_event, room_event_dispatcher
 from ...core.security import decode_access_token, enforce_rate_limit
 from ...db.database import SessionLocal
 from ...db.models import User
@@ -148,6 +149,42 @@ def _get_other_ws(room: PeerRoom, role: Optional[str]) -> Optional[WebSocket]:
     if role == "candidate":
         return room.interviewer.get("ws") if room.interviewer else None
     return None
+
+
+def _get_ws_for_role(room: PeerRoom, target_role: str) -> Optional[WebSocket]:
+    if not room:
+        return None
+    if target_role == "interviewer":
+        return room.interviewer.get("ws") if room.interviewer else None
+    if target_role == "candidate":
+        return room.candidate.get("ws") if room.candidate else None
+    return None
+
+
+async def _deliver_to_role(room: PeerRoom, target_role: str, payload: Dict[str, Any]) -> bool:
+    """
+    Delivers a sanitized event to `target_role`:
+    - Sends directly over the local WebSocket if connected on this replica.
+    - Otherwise relays cross-replica via Redis Pub/Sub (no-op if REDIS_URL is unset).
+    Returns True if delivered locally or published to Redis.
+    """
+    if not room or target_role not in ("interviewer", "candidate"):
+        return False
+    target_ws = _get_ws_for_role(room, target_role)
+    if target_ws is not None:
+        try:
+            await target_ws.send_json(payload)
+            return True
+        except Exception:
+            return False
+    return publish_room_event(room.room_id, target_role, payload)
+
+
+async def _deliver_to_peer(room: PeerRoom, sender_role: Optional[str], payload: Dict[str, Any]) -> bool:
+    if sender_role not in ("interviewer", "candidate"):
+        return False
+    other_role = "candidate" if sender_role == "interviewer" else "interviewer"
+    return await _deliver_to_role(room, other_role, payload)
 
 
 def _room_payload_for_role(room: PeerRoom, role: Optional[str]) -> Dict[str, Any]:
@@ -482,6 +519,13 @@ async def peer_room_websocket(websocket: WebSocket, room_id: str):
     is_authenticated = False
     msg_timestamps: list[float] = []
 
+    async def _send_from_pubsub(event_payload: Dict[str, Any]) -> None:
+        try:
+            await websocket.send_json(event_payload)
+        except Exception:
+            if assigned_role:
+                room_event_dispatcher.unregister(norm_room_id, assigned_role)
+
     try:
         while True:
             if not joined:
@@ -576,6 +620,8 @@ async def peer_room_websocket(websocket: WebSocket, room_id: str):
 
                 assigned_role = res["assigned_role"]
                 joined = True
+                room_event_dispatcher.register(norm_room_id, assigned_role, _send_from_pubsub)
+                ensure_pubsub_listener(asyncio.get_running_loop())
                 actual_avatar = (
                     room.interviewer.get("user_avatar")
                     if assigned_role == "interviewer" and room.interviewer
@@ -592,15 +638,17 @@ async def peer_room_websocket(websocket: WebSocket, room_id: str):
 
                 other_role = "candidate" if assigned_role == "interviewer" else "interviewer"
                 other_ws = _get_other_ws(room, assigned_role)
+                await _deliver_to_role(room, other_role, {
+                    "type": "peer_joined",
+                    "peerRole": assigned_role,
+                    "peerName": user_name,
+                    "peerAvatar": actual_avatar,
+                    "room": _room_payload_for_role(room, other_role),
+                })
                 if other_ws:
-                    await other_ws.send_json({
-                        "type": "peer_joined",
-                        "peerRole": assigned_role,
-                        "peerName": user_name,
-                        "peerAvatar": actual_avatar,
-                        "room": _room_payload_for_role(room, other_role),
-                    })
                     await other_ws.send_json({"type": "initiate_offer"})
+                else:
+                    publish_room_event(norm_room_id, other_role, {"type": "initiate_offer"})
 
                 if room.interviewer and room.candidate:
                     room.status = "active"
@@ -609,12 +657,11 @@ async def peer_room_websocket(websocket: WebSocket, room_id: str):
                         "startedAt": utc_now_iso(),
                         "room": _room_payload_for_role(room, assigned_role),
                     })
-                    if other_ws:
-                        await other_ws.send_json({
-                            "type": "session_start",
-                            "startedAt": utc_now_iso(),
-                            "room": _room_payload_for_role(room, other_role),
-                        })
+                    await _deliver_to_role(room, other_role, {
+                        "type": "session_start",
+                        "startedAt": utc_now_iso(),
+                        "room": _room_payload_for_role(room, other_role),
+                    })
                 continue
 
             # Reject every other frame before successful join/auth
@@ -636,8 +683,12 @@ async def peer_room_websocket(websocket: WebSocket, room_id: str):
 
                 target_role = data.get("role")
                 if target_role in ("interviewer", "candidate"):
+                    old_role = assigned_role
                     await default_peer_room_service.set_participant_role(norm_room_id, websocket, target_role)
                     assigned_role = target_role
+                    if old_role and old_role != assigned_role:
+                        room_event_dispatcher.unregister(norm_room_id, old_role)
+                    room_event_dispatcher.register(norm_room_id, assigned_role, _send_from_pubsub)
                     await websocket.send_json({
                         "type": "role_updated",
                         "assignedRole": assigned_role,
@@ -645,13 +696,11 @@ async def peer_room_websocket(websocket: WebSocket, room_id: str):
                         "room": _room_payload_for_role(room, assigned_role),
                     })
                     other_role = "candidate" if assigned_role == "interviewer" else "interviewer"
-                    other_ws = _get_other_ws(room, assigned_role)
-                    if other_ws:
-                        await other_ws.send_json({
-                            "type": "peer_role_updated",
-                            "peerRole": assigned_role,
-                            "room": _room_payload_for_role(room, other_role),
-                        })
+                    await _deliver_to_role(room, other_role, {
+                        "type": "peer_role_updated",
+                        "peerRole": assigned_role,
+                        "room": _room_payload_for_role(room, other_role),
+                    })
 
             elif msg_type == "role_swap":
                 if room.status != "waiting":
@@ -663,7 +712,11 @@ async def peer_room_websocket(websocket: WebSocket, room_id: str):
 
                 res = await default_peer_room_service.swap_roles(norm_room_id)
                 if res["success"]:
+                    old_role = assigned_role
                     assigned_role = "candidate" if assigned_role == "interviewer" else "interviewer"
+                    if old_role:
+                        room_event_dispatcher.unregister(norm_room_id, old_role)
+                    room_event_dispatcher.register(norm_room_id, assigned_role, _send_from_pubsub)
                     await websocket.send_json({
                         "type": "role_swapped",
                         "assignedRole": assigned_role,
@@ -671,39 +724,32 @@ async def peer_room_websocket(websocket: WebSocket, room_id: str):
                         "room": _room_payload_for_role(room, assigned_role),
                     })
                     other_role = "candidate" if assigned_role == "interviewer" else "interviewer"
-                    other_ws = _get_other_ws(room, assigned_role)
-                    if other_ws:
-                        await other_ws.send_json({
-                            "type": "role_swapped",
-                            "assignedRole": other_role,
-                            "yourNewRole": other_role,
-                            "room": _room_payload_for_role(room, other_role),
-                        })
+                    await _deliver_to_role(room, other_role, {
+                        "type": "role_swapped",
+                        "assignedRole": other_role,
+                        "yourNewRole": other_role,
+                        "room": _room_payload_for_role(room, other_role),
+                    })
 
             # -------------------------------------------------------------
             # 3. WebRTC Signaling (Offer, Answer, ICE Candidate)
             # -------------------------------------------------------------
             elif msg_type in ("signal_offer", "signal_answer", "signal_ice", "peer_ready"):
-                other_ws = _get_other_ws(room, assigned_role)
-                if other_ws:
-                    await other_ws.send_json(data)
+                await _deliver_to_peer(room, assigned_role, data)
 
             # -------------------------------------------------------------
             # 4. Media Controls State Relay
             # -------------------------------------------------------------
             elif msg_type == "media_state":
-                other_ws = _get_other_ws(room, assigned_role)
-                if other_ws:
-                    await other_ws.send_json(data)
+                await _deliver_to_peer(room, assigned_role, data)
 
             # -------------------------------------------------------------
             # 5. Live Interim Subtitles & Speech Broadcast
             # -------------------------------------------------------------
             elif msg_type == "interim_speech":
                 text = str(data.get("text", ""))[:MAX_UTTERANCE_CHARS]
-                other_ws = _get_other_ws(room, assigned_role)
-                if other_ws and text:
-                    await other_ws.send_json({
+                if text:
+                    await _deliver_to_peer(room, assigned_role, {
                         "type": "peer_interim_speech",
                         "text": text,
                         "speaker": assigned_role,
@@ -714,12 +760,10 @@ async def peer_room_websocket(websocket: WebSocket, room_id: str):
             # -------------------------------------------------------------
             elif msg_type == "code_sync":
                 room.shared_code = str(data.get("code", ""))[:MAX_SHARED_CODE_CHARS]
-                other_ws = _get_other_ws(room, assigned_role)
-                if other_ws:
-                    await other_ws.send_json({
-                        "type": "code_sync",
-                        "code": room.shared_code,
-                    })
+                await _deliver_to_peer(room, assigned_role, {
+                    "type": "code_sync",
+                    "code": room.shared_code,
+                })
 
             # -------------------------------------------------------------
             # 7. AI Proctor: Request Calibrated Question (Teleprompter)
@@ -796,16 +840,8 @@ async def peer_room_websocket(websocket: WebSocket, room_id: str):
                         "difficulty": room.current_question.get("difficulty"),
                         "id": room.current_question.get("id"),
                     }
-                    if room.candidate and room.candidate.get("ws"):
-                        try:
-                            await room.candidate["ws"].send_json(q_payload)
-                        except Exception:
-                            pass
-                    if room.interviewer and room.interviewer.get("ws"):
-                        try:
-                            await room.interviewer["ws"].send_json(q_payload)
-                        except Exception:
-                            pass
+                    await _deliver_to_role(room, "candidate", q_payload)
+                    await _deliver_to_role(room, "interviewer", q_payload)
 
             # -------------------------------------------------------------
             # 9. Real-Time Transcript Utterance & AI Co-Pilot Hint
@@ -821,15 +857,10 @@ async def peer_room_websocket(websocket: WebSocket, room_id: str):
                     }
                     room.transcript.append(utterance)
 
-                    other_ws = _get_other_ws(room, assigned_role)
-                    if other_ws:
-                        try:
-                            await other_ws.send_json({
-                                "type": "transcript_update",
-                                "utterance": utterance,
-                            })
-                        except Exception:
-                            pass
+                    await _deliver_to_peer(room, assigned_role, {
+                        "type": "transcript_update",
+                        "utterance": utterance,
+                    })
 
                     if speaker == "candidate" and room.current_question and room.interviewer and room.interviewer.get("ws"):
                         cand_speech = " ".join([
@@ -912,16 +943,8 @@ async def peer_room_websocket(websocket: WebSocket, room_id: str):
                     "type": "session_concluded",
                     "report": report,
                 }
-                if room.interviewer and room.interviewer.get("ws"):
-                    try:
-                        await room.interviewer["ws"].send_json(conclude_payload)
-                    except Exception:
-                        pass
-                if room.candidate and room.candidate.get("ws"):
-                    try:
-                        await room.candidate["ws"].send_json(conclude_payload)
-                    except Exception:
-                        pass
+                await _deliver_to_role(room, "interviewer", conclude_payload)
+                await _deliver_to_role(room, "candidate", conclude_payload)
 
     except WebSocketDisconnect:
         logger.info("WebSocket client disconnected from room %s", norm_room_id)
@@ -929,13 +952,10 @@ async def peer_room_websocket(websocket: WebSocket, room_id: str):
         logger.error("WebSocket error in room %s: %s", norm_room_id, type(exc).__name__)
     finally:
         if joined:
+            if assigned_role:
+                room_event_dispatcher.unregister(norm_room_id, assigned_role)
             await default_peer_room_service.unregister_participant(norm_room_id, websocket)
-            other_ws = _get_other_ws(room, assigned_role)
-            if other_ws:
-                try:
-                    await other_ws.send_json({
-                        "type": "peer_left",
-                        "peerRole": assigned_role,
-                    })
-                except Exception:
-                    pass
+            await _deliver_to_peer(room, assigned_role, {
+                "type": "peer_left",
+                "peerRole": assigned_role,
+            })
