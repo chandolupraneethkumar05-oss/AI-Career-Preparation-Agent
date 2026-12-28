@@ -1237,6 +1237,47 @@ class GitHubInterviewQuestion(Base):
     repository = relationship("GitHubRepository", back_populates="interview_questions")
 
 
+class UserAIKey(Base):
+    """
+    Bring Your Own Key (BYOK) encrypted per-user external LLM provider key.
+    Plaintext keys are encrypted via Fernet (TOKEN_ENCRYPTION_KEY) and never returned in API responses.
+    """
+    __tablename__ = "user_ai_keys"
+    __table_args__ = (
+        UniqueConstraint("user_id", "provider", name="uq_user_ai_keys_user_provider"),
+    )
+
+    id = Column(String(64), primary_key=True, index=True)
+    user_id = Column(String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(32), nullable=False)  # "gemini" | "groq"
+    encrypted_api_key = Column(Text, nullable=False)
+    key_hint = Column(String(16), nullable=False, default="")  # last 4 chars only
+    model_override = Column(String(128), nullable=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class CuratedContentCache(Base):
+    """
+    Persistent DB-backed cache for verified external-LLM-generated reusable content
+    (JIT primers, core model answers, foundational questions) so repeat campus queries
+    cost $0 at runtime and respond in milliseconds.
+    """
+    __tablename__ = "curated_content_cache"
+
+    id = Column(String(64), primary_key=True, index=True)
+    cache_key = Column(String(255), unique=True, nullable=False, index=True)
+    content_type = Column(String(32), nullable=False, index=True)  # "primer" | "model_answer" | "question"
+    topic = Column(String(128), nullable=False, default="")
+    target_role = Column(String(128), nullable=False, default="")
+    difficulty = Column(String(32), nullable=False, default="")
+    payload_json = Column(Text, nullable=False)
+    source_provider = Column(String(128), nullable=False, default="")
+    hit_count = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+
 def seed_initial_data(db):
     """
     Seeds core skill taxonomy and (ONLY when explicitly enabled in non-production)

@@ -28,6 +28,7 @@ import { useInterview } from '../context/InterviewContext';
 import { useTheme } from '../context/ThemeContext';
 import { storageService } from '../utils/storage/storageService';
 import { reminderApi } from '../services/reminderApi';
+import BYOKSettingsCard from '../components/BYOKSettingsCard';
 import { profileApi } from '../services/profileApi';
 import { MOCK_ROLES } from '../data/mockData';
 
@@ -567,6 +568,9 @@ export default function SettingsPage() {
             </div>
           )}
         </GlassCard>
+
+        {/* Personal BYOK API Keys (Optional $0 scale strategy) */}
+        <BYOKSettingsCard />
 
         {/* Appearance & Official Visual Identity */}
         <GlassCard className="p-6 space-y-5">

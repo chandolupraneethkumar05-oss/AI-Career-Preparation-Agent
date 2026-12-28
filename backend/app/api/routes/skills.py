@@ -197,6 +197,7 @@ def get_primer_endpoint(
     target_role: Optional[str] = Query("Software Engineer", max_length=120),
     difficulty: Optional[str] = Query("Beginner", max_length=40),
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     """
     Returns a grounded 3-minute JIT concept primer and 2 verification questions
@@ -208,7 +209,13 @@ def get_primer_endpoint(
         raise HTTPException(status_code=400, detail="skill_name must not be empty.")
     check_ai_quota(current_user.id, feature="skill_primer")
     with acquire_ai_slot(current_user.id):
-        return get_skill_primer(clean_skill, target_role=target_role, difficulty=difficulty)
+        return get_skill_primer(
+            clean_skill,
+            target_role=target_role,
+            difficulty=difficulty,
+            db=db,
+            user_id=current_user.id,
+        )
 
 
 @router.post("/primer/{skill_name}/verify", response_model=SkillPrimerVerifyResponse)

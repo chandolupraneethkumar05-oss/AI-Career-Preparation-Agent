@@ -377,21 +377,37 @@ def _resolve_canonical_skill(skill_name: str) -> str:
 def get_skill_primer(
     skill_name: str,
     target_role: Optional[str] = "Software Engineer",
-    difficulty: Optional[str] = "Beginner"
+    difficulty: Optional[str] = "Beginner",
+    db: Optional[Session] = None,
+    user_id: Optional[str] = None,
 ) -> SkillPrimerResponse:
     """
     Retrieves or generates a 3-minute JIT concept primer with 2 verification questions.
-    Always attempts the dedicated external Skill Primer LLM first, caching the generated
-    quiz so verification grades the exact questions shown to the candidate.
-    Falls back cleanly to curated ground-truth primers when available.
+    1. Checks persistent CuratedContentCache first ($0 instant hit for repeat campus queries).
+    2. Otherwise calls the LLM (preferring user BYOK key when configured), caching verified
+       external-LLM outputs in both Redis and CuratedContentCache.
+    3. Falls back cleanly to curated ground-truth primers when available.
     """
     effective_role = (target_role or "Software Engineer").strip()
     effective_difficulty = (difficulty or "Beginner").strip()
     canon_key = _resolve_canonical_skill(skill_name)
 
-    # Attempt dynamic external LLM generation first for ALL skills
+    from .curated_cache_service import get_cached_content, normalize_cache_key, set_cached_content
+    curated_key = normalize_cache_key("primer", canon_key, effective_role, effective_difficulty)
+    if db is not None:
+        cached_payload = get_cached_content(db, curated_key)
+        if cached_payload:
+            try:
+                cached_resp = SkillPrimerResponse(**cached_payload)
+                _cache_primer(canon_key, effective_role, effective_difficulty, cached_resp)
+                return cached_resp
+            except Exception:
+                pass
+
+    # Attempt dynamic external LLM generation (prefers user's BYOK key if configured)
     try:
-        llm = get_skill_primer_llm_service()
+        from .byok_service import resolve_user_llm_service
+        llm = resolve_user_llm_service(db, user_id, get_skill_primer_llm_service)
         prompt = f"""Generate a focused, technically accurate 3-minute foundational primer for the skill '{skill_name}', tailored specifically for a '{effective_role}' at the {effective_difficulty} level.
 
 STRICT RULES:
@@ -490,6 +506,17 @@ Schema:
                         provider_label=prov["provider_label"],
                     )
                     _cache_primer(canon_key, effective_role, effective_difficulty, resp)
+                    if db is not None:
+                        set_cached_content(
+                            db,
+                            cache_key=curated_key,
+                            content_type="primer",
+                            payload=resp.model_dump(),
+                            topic=canon_key,
+                            target_role=effective_role,
+                            difficulty=effective_difficulty,
+                            source_provider=prov["provider_label"],
+                        )
                     return resp
                 logger.warning(
                     "JIT primer for %s returned unusable/local payload (provider=%s, quiz_count=%d); falling back.",

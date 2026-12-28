@@ -26,6 +26,7 @@ from .routes.execution import router as execution_router
 from .routes.peer_room import router as peer_room_router
 from .routes.resume_builder import router as resume_builder_router
 from .routes.github import router as github_router
+from .routes.byok import router as byok_router
 
 api_router = APIRouter(prefix="/api")
 
@@ -49,6 +50,7 @@ api_router.include_router(execution_router)
 api_router.include_router(peer_room_router)
 api_router.include_router(resume_builder_router)
 api_router.include_router(github_router)
+api_router.include_router(byok_router)
 
 # Register existing proactive reminder & resume parsing endpoints
 api_router.include_router(reminders_router)
