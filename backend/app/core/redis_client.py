@@ -112,10 +112,18 @@ def get_redis_client() -> Optional[Any]:
         try:
             import redis  # type: ignore
 
+            try:
+                timeout_s = max(
+                    0.5,
+                    min(10.0, float(get_runtime_setting("REDIS_SOCKET_TIMEOUT_SECONDS", "REDIS_SOCKET_TIMEOUT_SECONDS") or 2.0)),
+                )
+            except (TypeError, ValueError):
+                timeout_s = 2.0
+
             client = redis.Redis.from_url(
                 redis_url,
-                socket_timeout=0.5,
-                socket_connect_timeout=0.5,
+                socket_timeout=timeout_s,
+                socket_connect_timeout=timeout_s,
                 decode_responses=True,
             )
             _CLIENT = client
@@ -236,3 +244,25 @@ def release_slot(slot_key: str) -> bool:
     except Exception as exc:
         _mark_failure(exc, "release_slot")
         return False
+
+
+def get_redis_status() -> str:
+    """
+    Returns safe, secret-free Redis health status:
+      - "unconfigured" when REDIS_URL is not set and no client is injected
+      - "connected" when PING succeeds
+      - "unreachable" when configured but PING fails
+    """
+    with _LOCK:
+        injected = _CLIENT_URL == "injected" and _CLIENT is not None
+    redis_url = str(get_runtime_setting("REDIS_URL", "REDIS_URL") or "").strip()
+    if not injected and not redis_url:
+        return "unconfigured"
+    client = get_redis_client()
+    if client is None:
+        return "unreachable"
+    try:
+        return "connected" if client.ping() else "unreachable"
+    except Exception as exc:
+        _mark_failure(exc, "ping")
+        return "unreachable"

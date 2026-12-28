@@ -62,6 +62,16 @@ _INSECURE_DEV_SECRETS = {
 }
 
 
+def normalize_database_url(url: str) -> str:
+    """Rewrites legacy postgres:// and driverless postgresql:// URLs to psycopg v3."""
+    clean = (url or "").strip()
+    if clean.startswith("postgres://"):
+        return "postgresql+psycopg://" + clean[len("postgres://"):]
+    if clean.startswith("postgresql://"):
+        return "postgresql+psycopg://" + clean[len("postgresql://"):]
+    return clean
+
+
 def _parse_str_list(value: Any) -> list[str]:
     if isinstance(value, list):
         return [str(v).strip() for v in value if str(v).strip()]
@@ -118,11 +128,11 @@ class Settings(BaseModel):
     )
     DEBUG: bool = Field(default_factory=lambda: _parse_bool(os.getenv("DEBUG"), False))
 
-    # SQLite Database Configuration (Always resolve to canonical backend/career_agent.db)
+    # Database Configuration (defaults to canonical backend/career_agent.db; normalizes Neon postgres URLs)
     DATABASE_URL: str = (
         f"sqlite:///{DEFAULT_DB_PATH.as_posix()}"
         if not os.getenv("DATABASE_URL") or os.getenv("DATABASE_URL") == "sqlite:///./career_agent.db"
-        else os.getenv("DATABASE_URL")
+        else normalize_database_url(os.getenv("DATABASE_URL", ""))
     )
 
     # Recordings Media Storage Directory
@@ -214,6 +224,9 @@ class Settings(BaseModel):
     # Distributed Rate Limiting (Redis)
     REDIS_URL: str = Field(
         default_factory=lambda: os.getenv("REDIS_URL", "").strip()
+    )
+    REDIS_SOCKET_TIMEOUT_SECONDS: float = Field(
+        default_factory=lambda: max(0.5, min(10.0, float(os.getenv("REDIS_SOCKET_TIMEOUT_SECONDS", "2.0") or "2.0")))
     )
     RATE_LIMIT_FAIL_CLOSED: bool = Field(
         default_factory=lambda: _parse_bool(os.getenv("RATE_LIMIT_FAIL_CLOSED"), False)
@@ -448,6 +461,7 @@ _TRACKED_ENV_KEYS = (
     "SANDBOX_MAX_TOTAL_TIMEOUT_SECONDS",
     "SANDBOX_MAX_TOTAL_OUTPUT_BYTES",
     "REDIS_URL",
+    "REDIS_SOCKET_TIMEOUT_SECONDS",
     "RATE_LIMIT_FAIL_CLOSED",
     "AI_DAILY_REQUEST_QUOTA",
     "AI_HOURLY_REQUEST_QUOTA",

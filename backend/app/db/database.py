@@ -13,13 +13,13 @@ from sqlalchemy import create_engine, event, inspect as sa_inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 
-from ..core.config import is_runtime_production, settings
+from ..core.config import is_runtime_production, normalize_database_url, settings
 
 logger = logging.getLogger("db")
 
 
 def _build_engine():
-    db_url = settings.DATABASE_URL
+    db_url = normalize_database_url(settings.DATABASE_URL)
     is_sqlite = "sqlite" in db_url
     kwargs: dict = {
         "pool_pre_ping": True,
@@ -96,7 +96,7 @@ def run_alembic_upgrade(target_url: str | None = None) -> None:
     alembic_dir = backend_dir / "alembic"
     cfg = Config(str(alembic_ini))
     cfg.set_main_option("script_location", str(alembic_dir))
-    cfg.set_main_option("sqlalchemy.url", target_url or settings.DATABASE_URL)
+    cfg.set_main_option("sqlalchemy.url", normalize_database_url(target_url or settings.DATABASE_URL))
     command.upgrade(cfg, "head")
 
 
@@ -110,7 +110,7 @@ def stamp_alembic_head(target_url: str | None = None) -> None:
     alembic_dir = backend_dir / "alembic"
     cfg = Config(str(alembic_ini))
     cfg.set_main_option("script_location", str(alembic_dir))
-    cfg.set_main_option("sqlalchemy.url", target_url or settings.DATABASE_URL)
+    cfg.set_main_option("sqlalchemy.url", normalize_database_url(target_url or settings.DATABASE_URL))
     command.stamp(cfg, "head")
 
 

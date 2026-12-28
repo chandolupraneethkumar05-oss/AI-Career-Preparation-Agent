@@ -37,6 +37,9 @@ class _FakeRedis:
         self.ttls.pop(key, None)
         return 1 if existed else 0
 
+    def ping(self):
+        return True
+
     def eval(self, script, numkeys, *args):
         key = args[0]
         if "INCR" in script:
@@ -149,3 +152,51 @@ def test_graceful_fallback_without_redis():
     assert limiter.acquire("u_mem", limit=1) is False
     limiter.release("u_mem")
     assert limiter.acquire("u_mem", limit=1) is True
+
+
+def test_normalize_database_url_rewrites_neon_urls():
+    from backend.app.core.config import normalize_database_url
+
+    assert (
+        normalize_database_url("postgres://user:pass@ep-demo.neon.tech/neondb?sslmode=require")
+        == "postgresql+psycopg://user:pass@ep-demo.neon.tech/neondb?sslmode=require"
+    )
+    assert (
+        normalize_database_url("postgresql://user:pass@ep-demo.neon.tech/neondb?sslmode=require")
+        == "postgresql+psycopg://user:pass@ep-demo.neon.tech/neondb?sslmode=require"
+    )
+    assert (
+        normalize_database_url("postgresql+psycopg://user:pass@ep-demo.neon.tech/neondb?sslmode=require")
+        == "postgresql+psycopg://user:pass@ep-demo.neon.tech/neondb?sslmode=require"
+    )
+    assert normalize_database_url("sqlite:///./career_agent.db") == "sqlite:///./career_agent.db"
+
+
+def test_redis_status_and_ready_endpoint_safe_reporting(monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend.app.main import app
+
+    monkeypatch.setenv("REDIS_URL", "")
+    assert redis_client.get_redis_status() == "unconfigured"
+
+    fake = _FakeRedis()
+    redis_client.set_redis_client(fake)
+    assert redis_client.get_redis_status() == "connected"
+
+    res = TestClient(app).get("/api/ready")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["database"] == "connected"
+    assert body["redis"] == "connected"
+
+    class _DownRedis:
+        def ping(self):
+            raise ConnectionError("boom")
+
+    redis_client.set_redis_client(_DownRedis())
+    assert redis_client.get_redis_status() == "unreachable"
+    # App degrades gracefully so /api/ready stays 200 while reporting redis=unreachable
+    res2 = TestClient(app).get("/api/ready")
+    assert res2.status_code == 200
+    assert res2.json()["redis"] == "unreachable"
+    assert "boom" not in res2.text

@@ -12,7 +12,7 @@ backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
-from app.core.config import settings
+from app.core.config import normalize_database_url, settings
 from app.db.database import Base
 from app.db import models  # noqa: F401
 
@@ -25,7 +25,9 @@ if config.config_file_name is not None:
 _configured_url = config.get_main_option("sqlalchemy.url")
 _placeholder_urls = {"driver://user:pass@localhost/dbname", "", None}
 if _configured_url in _placeholder_urls:
-    config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+    config.set_main_option("sqlalchemy.url", normalize_database_url(settings.DATABASE_URL))
+else:
+    config.set_main_option("sqlalchemy.url", normalize_database_url(_configured_url))
 
 target_metadata = Base.metadata
 
@@ -49,7 +51,7 @@ def run_migrations_online() -> None:
     effective_url = config.get_main_option("sqlalchemy.url")
     if effective_url in _placeholder_urls:
         effective_url = settings.DATABASE_URL
-    configuration["sqlalchemy.url"] = effective_url
+    configuration["sqlalchemy.url"] = normalize_database_url(effective_url)
     connectable = engine_from_config(
         configuration,
         prefix="sqlalchemy.",

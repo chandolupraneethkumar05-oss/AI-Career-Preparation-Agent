@@ -3055,25 +3055,25 @@ def get_general_llm_service() -> BaseLLMService:
             try:
                 from .gemini_service import GeminiLLMService
                 services.append(GeminiLLMService())
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("GeminiLLMService initialization failed: %s", type(exc).__name__)
     if _is_configured_api_key(os.getenv("GROQ_API_KEY")) or _is_configured_api_key(os.getenv("GROQ_API_KEY_FALLBACK")):
         try:
             from .groq_service import GroqLLMService
             services.append(GroqLLMService())
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("GroqLLMService initialization failed: %s", type(exc).__name__)
     if _is_configured_api_key(os.getenv("NVIDIA_API_KEY")):
         try:
             from .nvidia_service import NvidiaLLMService
             services.append(NvidiaLLMService())
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("NvidiaLLMService initialization failed: %s", type(exc).__name__)
     if _is_configured_api_key(os.getenv("OPENAI_API_KEY")):
         try:
             services.append(OpenAICompatibleLLMService())
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("OpenAICompatibleLLMService initialization failed: %s", type(exc).__name__)
 
     if len(services) == 1:
         return services[0]

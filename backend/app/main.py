@@ -297,14 +297,18 @@ def health_check():
 
 @app.get("/api/ready", tags=["System"])
 def readiness_check():
-    """Readiness probe verifying database responsiveness without disclosing internal errors."""
+    """Readiness probe verifying database responsiveness (plus safe Redis status) without disclosing internal errors."""
+    from .core.redis_client import get_redis_status
+
     cid = correlation_id_ctx.get("-")
+    redis_status = get_redis_status()
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
         return {
             "status": "ready",
             "database": "connected",
+            "redis": redis_status,
             "scheduler": "running" if proactive_scheduler.is_running else "idle",
             "version": settings.VERSION,
         }
@@ -315,6 +319,7 @@ def readiness_check():
             content={
                 "status": "not_ready",
                 "database": "disconnected",
+                "redis": redis_status,
                 "error": "Database connectivity check failed.",
                 "correlation_id": cid,
             },
