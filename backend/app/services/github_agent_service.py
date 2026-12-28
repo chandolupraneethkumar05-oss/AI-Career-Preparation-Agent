@@ -192,6 +192,8 @@ async def sync_user_repositories(
         selectable = (not is_empty) and (include_forks or not is_fork) and (include_archived or not is_archived)
 
         record = existing_map.get(gh_repo_id)
+        raw_html_url = str(item.get("html_url") or f"https://github.com/{full_name}")
+        safe_html_url = raw_html_url if raw_html_url.lower().startswith("https://") else f"https://github.com/{full_name}"
         if not record:
             record = GitHubRepository(
                 id=f"ghr_{uuid.uuid4().hex[:12]}",
@@ -201,7 +203,7 @@ async def sync_user_repositories(
                 owner=owner,
                 name=name,
                 full_name=full_name,
-                html_url=str(item.get("html_url") or f"https://github.com/{full_name}"),
+                html_url=safe_html_url,
                 description=str(item.get("description") or "")[:1000],
                 default_branch=str(item.get("default_branch") or "main"),
                 visibility=visibility,
@@ -1054,7 +1056,11 @@ class GitHubAnalysisWorker:
                     job.failed_repos += 1
                     errors.append(f"{repo.name}: {gh_err.message}")
                     if gh_err.rate_limited:
-                        # Stop early on rate limit so remaining repos can be retried later
+                        # Stop early on rate limit and reset unstarted repos back to pending
+                        repo.analysis_status = "pending"
+                        for rem in target_repos[target_repos.index(repo) + 1 :]:
+                            if rem.analysis_status == "queued":
+                                rem.analysis_status = "pending"
                         job.error_summary = gh_err.message
                         job.processed_repos += 1
                         break

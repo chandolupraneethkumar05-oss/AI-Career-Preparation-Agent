@@ -431,6 +431,12 @@ def complete_github_repo_connect(
     conn.updated_at = now
 
     if not current_user.github_id:
+        other = db.query(User).filter(User.github_id == gh_id, User.id != current_user.id).first()
+        if other:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This GitHub account is already linked to another user.",
+            )
         current_user.github_id = gh_id
     if not current_user.github_username:
         current_user.github_username = gh_login
@@ -763,6 +769,7 @@ async def disconnect_github_repos(
         db.delete(conn)
     else:
         conn.access_token_encrypted = ""
+        conn.token_scopes = ""
         conn.repo_access_granted = False
         conn.include_private = False
         conn.connection_mode = "none"

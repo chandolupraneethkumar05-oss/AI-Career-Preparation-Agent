@@ -12,6 +12,7 @@ import uuid
 from typing import Optional, Dict, Any, List
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ...db.database import get_db
@@ -1006,10 +1007,16 @@ def delete_interview_recording(
     }
 
 
+class _CommunicationAnalysisRequest(BaseModel):
+    transcript: str = Field(default="", max_length=25000)
+    duration: float = Field(default=0.0, ge=0.0, le=7200.0)
+    is_behavioral: bool = False
+
+
 @router.post("/{session_id}/communication-analysis", response_model=CommunicationMetricsResponse)
 def analyze_session_communication(
     session_id: str,
-    payload: Dict[str, Any],
+    payload: _CommunicationAnalysisRequest,
     user_id: Optional[str] = Query(None, description="Candidate User ID"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -1026,13 +1033,9 @@ def analyze_session_communication(
     if not interview:
         raise HTTPException(status_code=404, detail=f"Interview session {session_id} not found.")
 
-    transcript = payload.get("transcript", "")
-    duration = float(payload.get("duration", 0.0))
-    is_behavioral = bool(payload.get("is_behavioral", False))
-
     metrics = default_communication_service.analyze_answer(
-        transcript=transcript,
-        duration_seconds=duration,
-        is_behavioral=is_behavioral
+        transcript=payload.transcript,
+        duration_seconds=payload.duration,
+        is_behavioral=payload.is_behavioral
     )
     return CommunicationMetricsResponse(**metrics)

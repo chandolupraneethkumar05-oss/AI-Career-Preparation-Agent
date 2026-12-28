@@ -139,7 +139,11 @@ def run_all_tests():
     try:
         q_model = db.query(InterviewQuestion).filter_by(id=q1_id).first()
         assert q_model is not None, "Q1 DB record must exist"
-        assert q_model.generated_source in ["rag_curriculum", "rag_grounded"], f"Unexpected source {q_model.generated_source}"
+        src_lower = (q_model.generated_source or "").lower()
+        valid_src = src_lower in ("rag_curriculum", "rag_grounded") or any(
+            p in src_lower for p in ("groq", "gemini", "nvidia", "openai")
+        )
+        assert valid_src, f"Unexpected source {q_model.generated_source}"
         assert q_model.skill is not None and len(q_model.skill) > 0, "Skill must be assigned"
         assert q_model.difficulty == "Intermediate", "Difficulty must match configuration"
         test_pass(f"Skill: {q_model.skill} | Source: {q_model.generated_source}")

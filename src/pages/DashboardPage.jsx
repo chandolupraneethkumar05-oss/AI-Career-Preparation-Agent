@@ -324,84 +324,106 @@ export default function DashboardPage() {
     <div className="max-w-5xl mx-auto space-y-6 pb-16 font-sans text-[var(--theme-text,#0F172A)]">
 
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* 1. TALENT SHINE TOP DIVISION HERO BANNER                      */}
+      {/* 1. OPTION A: MINT EDITORIAL WAVE HERO BANNER                  */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <div className="rounded-2xl bg-white border border-slate-200/90 shadow-sm p-6 sm:p-7 relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6 transition-all hover:border-slate-300">
+      <div className="rounded-2xl bg-gradient-to-br from-white via-emerald-50/45 to-[#D1FAE5]/70 border border-emerald-200/80 shadow-sm p-6 sm:p-7 relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6 transition-all hover:border-emerald-300/90">
 
-        {/* Subtle decorative background gradient */}
-        <div className="absolute top-0 right-0 w-80 h-80 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-1/3 w-64 h-64 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none" />
+        {/* Flowing organic translucent mint waves (sweeping across right half) */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 900 280"
+          preserveAspectRatio="none"
+          className="absolute inset-0 w-full h-full pointer-events-none select-none"
+        >
+          <path
+            d="M460,280 C540,180 620,120 740,80 C810,56 860,24 900,0 L900,280 Z"
+            fill="#A7F3D0"
+            fillOpacity="0.28"
+          />
+          <path
+            d="M530,280 C610,195 700,150 810,120 C855,108 885,92 900,72 L900,280 Z"
+            fill="#6EE7B7"
+            fillOpacity="0.22"
+          />
+          <path
+            d="M660,0 C710,55 770,95 900,115 L900,0 Z"
+            fill="#ECFDF5"
+            fillOpacity="0.55"
+          />
+        </svg>
 
-        {/* Left & Center Information */}
-        <div className="flex-1 space-y-4 relative z-10 w-full">
-          <div>
-            <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-              <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-0.5 rounded-full">
-                CAREER READINESS COCKPIT
-              </span>
-              <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Active Calibration
-              </span>
+        {/* Left Column: Pills, Greeting, Metrics & Deep Emerald CTA */}
+        <div className="flex-1 space-y-4 relative z-10 w-full md:pr-6 md:border-r md:border-emerald-900/10">
+          <div className="space-y-2.5">
+            {/* Eyebrow pills + utility actions */}
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-800 bg-emerald-100/80 border border-emerald-200/80 px-2.5 py-0.5 rounded-full">
+                  CAREER READINESS COCKPIT
+                </span>
+                <span className="text-[10px] font-semibold text-emerald-900 bg-white/80 border border-emerald-200 px-2.5 py-0.5 rounded-full flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  Active Calibration
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowEditProfileModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white/90 hover:bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:text-emerald-700 transition-colors w-fit cursor-pointer shadow-2xs"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Edit Profile</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTourOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white/90 hover:bg-amber-50 border border-slate-200 hover:border-amber-200 text-xs font-semibold text-slate-700 hover:text-amber-800 transition-colors w-fit cursor-pointer shadow-2xs"
+                  title="View platform architecture & capabilities tour"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Platform Tour</span>
+                </button>
+              </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
-              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight leading-tight">
                 Welcome back, {firstName} 👋
               </h1>
-
-              {/* Edit Profile Quick Action */}
-              <button
-                type="button"
-                onClick={() => setShowEditProfileModal(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 hover:text-emerald-600 transition-colors w-fit cursor-pointer shadow-xs"
-              >
-                <Pencil className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Edit Profile</span>
-              </button>
-
-              {/* Platform Onboarding Tour */}
-              <button
-                type="button"
-                onClick={() => setTourOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-xs font-semibold text-amber-800 transition-colors w-fit cursor-pointer shadow-xs"
-                title="View platform architecture & capabilities tour"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                <span>Platform Tour</span>
-              </button>
+              <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                Targeting: <strong className="font-semibold text-slate-800">{userRole}</strong> • {user?.difficulty || 'Campus Ready 2026'}
+              </p>
             </div>
-
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Targeting: <strong className="font-semibold text-slate-800">{userRole}</strong> • {user?.difficulty || 'Campus Ready 2026'}
-            </p>
           </div>
 
-          {/* 3 Minimalist Metric Pills (Clean, No Essays) */}
-          <div className="flex items-center gap-2.5 flex-wrap pt-1">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 shadow-2xs">
+          {/* 3 Accurate Live Metric Pills */}
+          <div className="flex items-center gap-2.5 flex-wrap pt-0.5">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-emerald-50/95 border border-emerald-200 text-emerald-900 shadow-2xs">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />
               <span>{currentReadiness !== null ? `${currentReadiness}% Overall Readiness` : 'Readiness Uncalibrated'}</span>
             </span>
 
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 shadow-2xs">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-amber-50/95 border border-amber-200 text-amber-900 shadow-2xs">
               <span className="animate-flame">
                 <Flame className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
               </span>
               <span>{streakCount > 0 ? `${streakCount}-Day Practice Streak` : '0-Day Practice Streak'}</span>
             </span>
 
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 shadow-2xs">
-              <Target className="w-3.5 h-3.5 text-emerald-600" />
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-emerald-50/95 border border-emerald-200 text-emerald-900 shadow-2xs">
+              <Target className="w-3.5 h-3.5 text-emerald-700" />
               <span>{dailyGoalPercent}% Daily Goal Met</span>
             </span>
           </div>
 
-          {/* 1-Click Launch Button */}
-          <div className="pt-2">
+          {/* Deep Forest-Emerald Launch CTA */}
+          <div className="pt-1.5">
             <button
               onClick={() => navigate('/interview-setup')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs sm:text-sm transition-all shadow-md shadow-emerald-600/20 active:scale-[0.98] cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#064E3B] hover:bg-[#065F46] text-white font-semibold text-xs sm:text-sm transition-all shadow-md shadow-emerald-950/20 active:scale-[0.98] cursor-pointer"
             >
               <span>Start Today's Mock Interview</span>
               <ArrowRight className="w-4 h-4" />
@@ -409,15 +431,80 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Right Corner: Compact Flight Deck Side-Spot Art (~140px-160px) */}
-        <div className="hidden md:flex items-center justify-center shrink-0 w-36 sm:w-44 select-none">
-          <div className="relative rounded-2xl overflow-hidden border border-slate-200/90 shadow-xs bg-slate-50/80 animate-float transition-transform hover:scale-102">
-            <img
-              src="/career_flight_deck_hero.jpg"
-              alt="Career Flight Deck Command Center"
-              className="w-full h-auto object-cover max-h-36 sm:max-h-40"
-            />
-          </div>
+        {/* Right Column: Editorial Tagline & Flat Emerald Vector Illustration */}
+        <div className="hidden md:flex flex-col items-center justify-center shrink-0 w-[300px] lg:w-[330px] relative z-10 select-none pl-2">
+          <p className="font-serif italic font-semibold text-xl text-[#064E3B] tracking-tight mb-2">
+            Prepare Smart. Get Hired.
+          </p>
+
+          <svg
+            viewBox="0 0 320 150"
+            className="w-full max-w-[290px] h-auto overflow-visible"
+            role="img"
+            aria-label="Career preparation laptop, graduation cap, books, and checklist illustration"
+          >
+            {/* Soft ground shadow */}
+            <ellipse cx="160" cy="134" rx="118" ry="8" fill="#064E3B" fillOpacity="0.09" />
+
+            {/* Floating mini checklist card */}
+            <g transform="translate(152, 22)">
+              <rect x="0" y="0" width="84" height="66" rx="10" fill="#FFFFFF" stroke="#D1FAE5" strokeWidth="1.5" />
+              <circle cx="14" cy="18" r="5" fill="#D1FAE5" />
+              <path d="M11.5 18 L13.3 19.8 L16.8 16.2" stroke="#059669" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+              <text x="25" y="21.5" fontSize="9.5" fontWeight="600" fill="#064E3B" fontFamily="system-ui, sans-serif">Practice</text>
+
+              <circle cx="14" cy="34" r="5" fill="#D1FAE5" />
+              <path d="M11.5 34 L13.3 35.8 L16.8 32.2" stroke="#059669" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+              <text x="25" y="37.5" fontSize="9.5" fontWeight="600" fill="#064E3B" fontFamily="system-ui, sans-serif">Improve</text>
+
+              <circle cx="14" cy="50" r="5" fill="#D1FAE5" />
+              <path d="M11.5 50 L13.3 51.8 L16.8 48.2" stroke="#059669" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+              <text x="25" y="53.5" fontSize="9.5" fontWeight="600" fill="#064E3B" fontFamily="system-ui, sans-serif">Succeed</text>
+            </g>
+
+            {/* Floating graduation cap */}
+            <g transform="translate(208, 0) rotate(12)">
+              <polygon points="28,2 56,14 28,26 0,14" fill="#064E3B" />
+              <path d="M11,18 L11,29 C11,34 45,34 45,29 L45,18" fill="#065F46" />
+              <line x1="50" y1="16" x2="50" y2="33" stroke="#10B981" strokeWidth="2" />
+              <circle cx="50" cy="34" r="2.4" fill="#F59E0B" />
+            </g>
+
+            {/* Angled dark-emerald laptop with briefcase icon */}
+            <g transform="translate(26, 46)">
+              {/* Screen lid */}
+              <polygon points="0,4 88,20 88,78 0,62" fill="#064E3B" rx="4" />
+              <polygon points="6,10 82,24 82,72 6,58" fill="#065F46" />
+              {/* Briefcase emblem on lid */}
+              <g transform="translate(34, 30)">
+                <rect x="0" y="6" width="22" height="16" rx="2.5" fill="#ECFDF5" />
+                <path d="M7,6 L7,3 C7,1.8 8,1 9.5,1 L12.5,1 C14,1 15,1.8 15,3 L15,6" fill="none" stroke="#ECFDF5" strokeWidth="2" />
+                <line x1="0" y1="13" x2="22" y2="13" stroke="#065F46" strokeWidth="1.5" />
+              </g>
+              {/* Keyboard base */}
+              <polygon points="88,78 134,64 52,50 0,62" fill="#A7F3D0" stroke="#064E3B" strokeWidth="1.6" />
+              <polygon points="88,78 134,64 134,69 88,83" fill="#047857" />
+              <polygon points="0,62 88,78 88,83 0,67" fill="#064E3B" />
+            </g>
+
+            {/* Stacked hardcover books */}
+            <g transform="translate(184, 100)">
+              {/* Bottom book */}
+              <rect x="0" y="16" width="76" height="14" rx="2.5" fill="#064E3B" />
+              <rect x="4" y="19" width="66" height="8" rx="1" fill="#ECFDF5" />
+              {/* Top book */}
+              <rect x="6" y="3" width="70" height="14" rx="2.5" fill="#059669" />
+              <rect x="10" y="6" width="60" height="8" rx="1" fill="#F0FDF4" />
+            </g>
+
+            {/* Minimalist potted plant */}
+            <g transform="translate(226, 70)">
+              <path d="M16,28 C12,18 6,16 4,10 C12,10 18,16 18,28 Z" fill="#10B981" />
+              <path d="M18,28 C16,14 20,8 26,4 C28,12 24,20 18,28 Z" fill="#059669" />
+              <path d="M19,28 C25,20 31,20 34,15 C32,23 26,27 19,28 Z" fill="#34D399" />
+              <polygon points="8,28 29,28 26,45 11,45" fill="#E2E8F0" stroke="#CBD5E1" strokeWidth="1" />
+            </g>
+          </svg>
         </div>
 
       </div>
