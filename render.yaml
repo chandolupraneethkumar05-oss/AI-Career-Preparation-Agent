@@ -12,6 +12,10 @@ services:
     envVars:
       - key: PORT
         value: 8000
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: LOW_MEMORY_MODE
+        value: "false"
       - key: DATABASE_URL
         value: sqlite:////app/data/career_agent.db
       - key: SECRET_KEY

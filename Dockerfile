@@ -64,5 +64,5 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD sh -c "curl -f http://localhost:${PORT:-8000}/api/health || exit 1"
 
-# Start production server with uvicorn (single worker for SQLite lock safety, dynamic PORT binding)
-CMD ["sh", "-c", "uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
+# Start production server with uvicorn (defaults to 1 worker for SQLite safety; set WEB_CONCURRENCY > 1 with PostgreSQL + Redis)
+CMD ["sh", "-c", "uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers ${WEB_CONCURRENCY:-1}"]

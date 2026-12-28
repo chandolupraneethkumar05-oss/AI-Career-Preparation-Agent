@@ -20,6 +20,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
@@ -121,6 +122,7 @@ app.add_middleware(
     allow_headers=_ALLOWED_CORS_HEADERS,
     expose_headers=["X-Request-ID", "X-Response-Time-MS", "Retry-After", "X-ATS-Recalculated", "X-ATS-Score"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
 # =============================================================================

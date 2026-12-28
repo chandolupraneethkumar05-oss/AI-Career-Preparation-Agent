@@ -16,6 +16,8 @@ services:
         required: false
     environment:
       - PORT=8000
+      - WEB_CONCURRENCY=${WEB_CONCURRENCY:-1}
+      - LOW_MEMORY_MODE=${LOW_MEMORY_MODE:-false}
       - DATABASE_URL=sqlite:////app/data/career_agent.db
       - RECORDINGS_STORAGE_DIR=/app/storage/recordings
       - HF_HOME=/app/.cache/huggingface
