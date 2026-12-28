@@ -165,13 +165,24 @@ def check_duplicate_ai_request(
 
 
 class _UserConcurrencyLimiter:
-    """Thread-safe per-user active AI request tracker."""
+    """Thread-safe per-user active AI request tracker (Redis-backed with in-memory fallback)."""
 
-    def __init__(self):
+    def __init__(self, slot_ttl_seconds: int = 60):
         self._lock = threading.Lock()
         self._active: Dict[str, int] = {}
+        self._redis_held: Dict[str, int] = {}
+        self._slot_ttl_seconds = max(10, int(slot_ttl_seconds))
 
     def acquire(self, user_id: str, limit: int) -> bool:
+        from ...core.redis_client import try_acquire_slot
+        slot_key = f"ai_slot:{user_id}"
+        redis_res = try_acquire_slot(slot_key, limit=limit, ttl_seconds=self._slot_ttl_seconds)
+        if redis_res is not None:
+            if redis_res:
+                with self._lock:
+                    self._redis_held[user_id] = self._redis_held.get(user_id, 0) + 1
+            return redis_res
+
         with self._lock:
             current = self._active.get(user_id, 0)
             if current >= limit:
@@ -180,6 +191,22 @@ class _UserConcurrencyLimiter:
             return True
 
     def release(self, user_id: str) -> None:
+        from ...core.redis_client import release_slot
+        with self._lock:
+            held_in_redis = self._redis_held.get(user_id, 0)
+            if held_in_redis > 0:
+                if held_in_redis == 1:
+                    self._redis_held.pop(user_id, None)
+                else:
+                    self._redis_held[user_id] = held_in_redis - 1
+                use_redis = True
+            else:
+                use_redis = False
+
+        if use_redis:
+            release_slot(f"ai_slot:{user_id}")
+            return
+
         with self._lock:
             current = self._active.get(user_id, 0)
             if current <= 1:
@@ -189,11 +216,12 @@ class _UserConcurrencyLimiter:
 
     def active_count(self, user_id: str) -> int:
         with self._lock:
-            return self._active.get(user_id, 0)
+            return self._active.get(user_id, 0) + self._redis_held.get(user_id, 0)
 
     def reset(self) -> None:
         with self._lock:
             self._active.clear()
+            self._redis_held.clear()
 
 
 ai_concurrency_limiter = _UserConcurrencyLimiter()

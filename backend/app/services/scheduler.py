@@ -124,61 +124,71 @@ class ProactiveScheduler:
         and logs exceptions. If raise_on_error is True, re-raises so the scheduler loop
         can register the failure and trigger the retry interval.
         """
-        db = SessionLocal()
-        try:
-            from ..core.security import cleanup_expired_consumed_tickets
-            deleted = cleanup_expired_consumed_tickets(db)
-            self.last_ticket_cleanup_time = datetime.now(timezone.utc).isoformat()
-            if deleted > 0:
-                logger.info(f"Cleaned up {deleted} expired consumed stream tickets.")
-            return deleted
-        except Exception as exc:
-            logger.error(f"Error during consumed ticket cleanup: {exc}", exc_info=True)
-            if raise_on_error:
-                raise
-            return 0
-        finally:
-            db.close()
+        from ..core.redis_client import distributed_lock
+        with distributed_lock("sched:lock:tickets", ttl_seconds=120) as acquired:
+            if not acquired:
+                logger.debug("Skipping ticket cleanup; another worker holds sched:lock:tickets.")
+                return 0
+            db = SessionLocal()
+            try:
+                from ..core.security import cleanup_expired_consumed_tickets
+                deleted = cleanup_expired_consumed_tickets(db)
+                self.last_ticket_cleanup_time = datetime.now(timezone.utc).isoformat()
+                if deleted > 0:
+                    logger.info(f"Cleaned up {deleted} expired consumed stream tickets.")
+                return deleted
+            except Exception as exc:
+                logger.error(f"Error during consumed ticket cleanup: {exc}", exc_info=True)
+                if raise_on_error:
+                    raise
+                return 0
+            finally:
+                db.close()
 
     def run_check_cycle(self) -> List[Dict[str, Any]]:
         """
         Executes a single evaluation pass across all active candidate reminder preferences.
         Can be invoked automatically by the background loop or manually via API for testing.
         """
-        self.last_check_time = datetime.now(timezone.utc).isoformat()
+        from ..core.redis_client import distributed_lock
         dispatched_results = []
+        with distributed_lock("sched:lock:reminders", ttl_seconds=180) as acquired:
+            if not acquired:
+                logger.debug("Skipping reminder check cycle; another worker holds sched:lock:reminders.")
+                return dispatched_results
+            self.last_check_time = datetime.now(timezone.utc).isoformat()
 
-        db = SessionLocal()
-        try:
-            enabled_prefs = (
-                db.query(ReminderPreference)
-                .filter(ReminderPreference.enabled == True)
-                .all()
-            )
+            db = SessionLocal()
+            try:
+                enabled_prefs = (
+                    db.query(ReminderPreference)
+                    .filter(ReminderPreference.enabled == True)
+                    .all()
+                )
 
-            for pref in enabled_prefs:
-                try:
-                    eligible, reason, local_dt = reminder_service.should_send_daily_reminder(
-                        user_id=pref.user_id,
-                        current_datetime=datetime.now(timezone.utc),
-                        db=db
-                    )
-                    if eligible:
-                        logger.info(f"Triggering proactive reminder for user {pref.user_id}...")
-                        result = reminder_service.dispatch_reminder(user_id=pref.user_id, db=db, is_test=False)
-                        dispatched_results.append({
-                            "user_id": pref.user_id,
-                            "dispatched": True,
-                            "result": result
-                        })
-                        self.total_dispatched += 1
-                    else:
-                        logger.debug(f"User {pref.user_id} skipped: {reason}")
-                except Exception as user_exc:
-                    db.rollback()
-                    logger.error(f"Error processing reminder for user {pref.user_id}: {user_exc}", exc_info=True)
-        finally:
-            db.close()
+                for pref in enabled_prefs:
+                    try:
+                        eligible, reason, local_dt = reminder_service.should_send_daily_reminder(
+                            user_id=pref.user_id,
+                            current_datetime=datetime.now(timezone.utc),
+                            db=db
+                        )
+                        if eligible:
+                            logger.info(f"Triggering proactive reminder for user {pref.user_id}...")
+                            result = reminder_service.dispatch_reminder(user_id=pref.user_id, db=db, is_test=False)
+                            dispatched_results.append({
+                                "user_id": pref.user_id,
+                                "dispatched": True,
+                                "result": result
+                            })
+                            self.total_dispatched += 1
+                        else:
+                            logger.debug(f"User {pref.user_id} skipped: {reason}")
+                    except Exception as user_exc:
+                        db.rollback()
+                        logger.error(f"Error processing reminder for user {pref.user_id}: {user_exc}", exc_info=True)
+            finally:
+                db.close()
 
         return dispatched_results
 

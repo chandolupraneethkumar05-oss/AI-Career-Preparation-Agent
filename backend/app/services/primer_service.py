@@ -16,13 +16,24 @@ from ..schemas.skill import SkillPrimerResponse, PrimerQuizQuestion, SkillPrimer
 from .skill_service import record_skill_evidence
 from .ai.llm.llm_service import get_skill_primer_llm_service
 from .ai.provenance import classify_provider
+from ..core.redis_client import cache_get_json, cache_set_json
 
 logger = logging.getLogger("primer_service")
 
-# In-memory TTL cache so verify_primer_quiz grades against the EXACT quiz shown to the candidate
+# Shared Redis-backed TTL cache (with bounded in-memory fallback) so verify_primer_quiz
+# grades against the EXACT quiz shown to the candidate even across multiple replicas.
 _PRIMER_CACHE_TTL_SECONDS = 3600
 _PRIMER_CACHE: Dict[Tuple[str, str, str], Tuple[float, SkillPrimerResponse]] = {}
 _LATEST_PRIMER_BY_SKILL: Dict[str, Tuple[float, SkillPrimerResponse]] = {}
+
+
+def _redis_primer_keys(canon_key: str, target_role: str, difficulty: str) -> Tuple[str, str]:
+    role_norm = target_role.strip().lower()
+    diff_norm = difficulty.strip().lower()
+    return (
+        f"primer:{canon_key}:{role_norm}:{diff_norm}",
+        f"primer:latest:{canon_key}",
+    )
 
 
 def _cache_primer(canon_key: str, target_role: str, difficulty: str, response: SkillPrimerResponse) -> None:
@@ -30,7 +41,13 @@ def _cache_primer(canon_key: str, target_role: str, difficulty: str, response: S
     key = (canon_key, target_role.strip().lower(), difficulty.strip().lower())
     _PRIMER_CACHE[key] = (now, response)
     _LATEST_PRIMER_BY_SKILL[canon_key] = (now, response)
-    # Opportunistic pruning if cache grows large
+
+    redis_key, redis_latest_key = _redis_primer_keys(canon_key, target_role, difficulty)
+    payload = response.model_dump()
+    cache_set_json(redis_key, payload, ttl_seconds=_PRIMER_CACHE_TTL_SECONDS)
+    cache_set_json(redis_latest_key, payload, ttl_seconds=_PRIMER_CACHE_TTL_SECONDS)
+
+    # Opportunistic pruning if local fallback cache grows large
     if len(_PRIMER_CACHE) > 256:
         expired = [k for k, (ts, _) in _PRIMER_CACHE.items() if now - ts > _PRIMER_CACHE_TTL_SECONDS]
         for k in expired:
@@ -43,12 +60,28 @@ def _get_cached_primer(
     difficulty: Optional[str] = None,
 ) -> Optional[SkillPrimerResponse]:
     now = time.monotonic()
+    role_eff = (target_role or "Software Engineer").strip()
+    diff_eff = (difficulty or "Beginner").strip()
+    redis_key, redis_latest_key = _redis_primer_keys(canon_key, role_eff, diff_eff)
+
+    # 1. Check shared Redis cache first (multi-replica consistency)
     if target_role or difficulty:
-        key = (
-            canon_key,
-            (target_role or "Software Engineer").strip().lower(),
-            (difficulty or "Beginner").strip().lower(),
-        )
+        raw = cache_get_json(redis_key)
+        if isinstance(raw, dict):
+            try:
+                return SkillPrimerResponse(**raw)
+            except Exception:
+                pass
+    raw_latest = cache_get_json(redis_latest_key)
+    if isinstance(raw_latest, dict):
+        try:
+            return SkillPrimerResponse(**raw_latest)
+        except Exception:
+            pass
+
+    # 2. Fall back to process-local in-memory cache
+    if target_role or difficulty:
+        key = (canon_key, role_eff.lower(), diff_eff.lower())
         entry = _PRIMER_CACHE.get(key)
         if entry and now - entry[0] <= _PRIMER_CACHE_TTL_SECONDS:
             return entry[1]
