@@ -109,7 +109,9 @@ def generate_ai_skill_gap_analysis(
             "role_importance": getattr(g, "role_importance", getattr(g, "category", "Core")),
         })
 
-    llm = get_skill_gap_llm_service()
+    from ...services.byok_service import resolve_user_llm_service
+
+    llm = resolve_user_llm_service(db, effective_user_id, get_skill_gap_llm_service)
     prompt = f"""You are a Silicon Valley engineering talent partner analyzing a candidate's skill gaps.
 Target Role: {profile.target_role}
 Overall Readiness Score: {profile.overall_readiness}%

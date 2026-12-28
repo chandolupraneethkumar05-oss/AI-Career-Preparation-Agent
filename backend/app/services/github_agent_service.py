@@ -31,6 +31,7 @@ from ..db.models import (
     User,
 )
 from .ai.llm.llm_service import LocalGroundedLLMService, get_github_agent_llm_service
+from .byok_service import resolve_user_llm_service
 from .ai.provenance import classify_provider
 from .github_client import GitHubAPIClient, GitHubAPIError
 from .github_inspector import inspect_repository_deterministically, select_key_files
@@ -496,12 +497,14 @@ async def _run_llm_review(
     inspection: Dict[str, Any],
     readme_text: Optional[str],
     key_files: Dict[str, str],
+    db: Optional[Session] = None,
+    user_id: Optional[str] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
     """
-    Runs the bounded, prompt-injection-hardened LLM review via get_github_agent_llm_service().
-    Returns (llm_payload_or_None, provenance_dict).
+    Runs the bounded, prompt-injection-hardened LLM review via BYOK (if configured)
+    or get_github_agent_llm_service(). Returns (llm_payload_or_None, provenance_dict).
     """
-    llm = get_github_agent_llm_service()
+    llm = resolve_user_llm_service(db, user_id, get_github_agent_llm_service)
     if isinstance(llm, LocalGroundedLLMService):
         return None, classify_provider("local-deterministic-analyzer")
 
@@ -757,8 +760,16 @@ async def analyze_single_repository(
         if readme_name:
             valid_paths.add(readme_name)
 
-        # LLM review (hardened) with deterministic local fallback
-        llm_data, provenance = await _run_llm_review(repo, target_role, inspection, readme_text, key_files)
+        # LLM review (hardened) with deterministic local fallback (prefers user BYOK if configured)
+        llm_data, provenance = await _run_llm_review(
+            repo,
+            target_role,
+            inspection,
+            readme_text,
+            key_files,
+            db=db,
+            user_id=user_id,
+        )
         local_fallback = _build_local_fallback_synthesis(repo, inspection, key_files, target_role)
 
         trunc_notice_item = (

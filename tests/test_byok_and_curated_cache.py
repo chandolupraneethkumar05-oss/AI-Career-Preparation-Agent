@@ -109,3 +109,96 @@ def test_alembic_c3d4e5f6a7b8_creates_byok_and_cache_tables():
         assert "curated_content_cache" in tables
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_quick_answer_uses_curated_cache_and_skips_local_fallback():
+    from unittest.mock import patch
+    from backend.app.core import redis_client
+    from backend.app.schemas.interview import QuickAnswerRequest
+    from backend.app.services.interview_engine import default_interview_engine
+
+    db = _make_memory_db()
+    redis_client.reset_redis_client()
+    calls = {"n": 0}
+
+    class _FakeLLM:
+        def generate_quick_answer(self, **kwargs):
+            calls["n"] += 1
+            if kwargs["question"].startswith("FALLBACK"):
+                return {
+                    "quick_answer": "Local template answer",
+                    "topic": "Docker",
+                    "strategy": "technical_concept",
+                    "source": "rag_grounded",
+                    "is_local_fallback": True,
+                }
+            return {
+                "quick_answer": "Verified Groq model answer for Docker layers.",
+                "topic": "Docker",
+                "strategy": "technical_concept",
+                "source": "groq",
+            }
+
+    req_ext = QuickAnswerRequest(
+        question="How do Docker image layers work?",
+        topic="Docker",
+        target_role="Backend Engineer",
+        difficulty="Intermediate",
+    )
+    req_fb = QuickAnswerRequest(
+        question="FALLBACK question about containers?",
+        topic="Docker",
+        target_role="Backend Engineer",
+        difficulty="Intermediate",
+    )
+
+    with patch("backend.app.services.interview_engine.resolve_user_llm_service", return_value=_FakeLLM()), \
+         patch("backend.app.services.interview_engine.build_user_career_context", return_value={"target_role": "Backend Engineer"}):
+        # First external call -> misses cache, calls LLM once, writes to CuratedContentCache
+        r1 = default_interview_engine.generate_quick_answer(user_id="byok-u1", request=req_ext, db=db)
+        assert r1.source == "groq"
+        assert calls["n"] == 1
+
+        # Second identical call -> served from CuratedContentCache with ZERO extra LLM call
+        r2 = default_interview_engine.generate_quick_answer(user_id="byok-u1", request=req_ext, db=db)
+        assert r2.quick_answer == r1.quick_answer
+        assert calls["n"] == 1
+
+        # Local fallback call -> NOT cached, second call hits LLM again
+        default_interview_engine.generate_quick_answer(user_id="byok-u1", request=req_fb, db=db)
+        default_interview_engine.generate_quick_answer(user_id="byok-u1", request=req_fb, db=db)
+        assert calls["n"] == 3
+    db.close()
+
+
+def test_ai_orchestrator_keeps_byok_llm_request_local():
+    from unittest.mock import patch
+    from backend.app.schemas.ai import AskAIRequest
+    from backend.app.services.ai.ai_orchestrator import AIOrchestrator
+
+    db = _make_memory_db()
+    orch = AIOrchestrator()
+    sentinel_before = orch.llm_service
+
+    class _FakeByokLLM:
+        def generate_grounded_response(self, **kwargs):
+            return {
+                "answer": "BYOK answer",
+                "key_points": ["k1"],
+                "sources": [],
+                "model_provider": "groq",
+                "grounded": True,
+                "latency_ms": 12,
+            }
+
+    fake_byok = _FakeByokLLM()
+    with patch("backend.app.services.byok_service.resolve_user_llm_service", return_value=fake_byok) as mock_res, \
+         patch("backend.app.services.ai.ai_orchestrator.build_user_career_context", return_value={"target_role": "Backend Engineer"}), \
+         patch.object(orch.retrieval_service, "retrieve_relevant_knowledge", return_value={"chunks": [{"id": "c1", "title": "Docker", "content": "Containers"}], "insufficient_knowledge": False}):
+        resp = orch.process_query(AskAIRequest(user_id="byok-u1", message="Explain Docker layers"), db=db)
+        assert resp.answer == "BYOK answer"
+        mock_res.assert_called_once()
+        # Singleton must NOT retain the per-user BYOK LLM instance
+        assert orch.llm_service is sentinel_before
+        assert orch.llm_service is not fake_byok
+    db.close()

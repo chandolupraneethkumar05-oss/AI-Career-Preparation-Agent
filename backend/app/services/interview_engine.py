@@ -56,6 +56,10 @@ from .ai.llm.llm_service import (
     get_general_llm_service,
     get_interview_mode_llm_service,
 )
+from .byok_service import resolve_user_llm_service
+from .curated_cache_service import get_cached_content, normalize_cache_key, set_cached_content
+from ..core.redis_client import cache_get_json, cache_set_json
+import hashlib
 
 
 
@@ -279,8 +283,13 @@ class InterviewEngine:
         # Route to dedicated tech_focus AI API key if available and technologies specified
         active_generator_mode = "tech_focus" if (strict_tech_focus or requested_techs) and os.getenv("INTERVIEW_TECH_FOCUS_API_KEY") else interview_mode
 
-        # Generate question #1 using dedicated Interview Mode LLM
-        q1_data = get_interview_mode_llm_service(mode=active_generator_mode, purpose="generator").generate_interview_question(
+        # Generate question #1 using user BYOK (if set) or dedicated Interview Mode LLM
+        q1_llm = resolve_user_llm_service(
+            db,
+            user_id,
+            lambda: get_interview_mode_llm_service(mode=active_generator_mode, purpose="generator"),
+        )
+        q1_data = q1_llm.generate_interview_question(
             session_context=session_ctx,
             question_index=0,
             total_questions=total_questions,
@@ -526,9 +535,14 @@ class InterviewEngine:
                 "evaluator": "calibrated_skip_handler"
             }
         else:
-            # 5-Axis Evaluation using dedicated Interview Mode Evaluator LLM
+            # 5-Axis Evaluation using user BYOK (if set) or dedicated Interview Mode Evaluator LLM
             current_mode = getattr(interview, "interview_mode", "text") or "text"
-            eval_dict = get_interview_mode_llm_service(mode=current_mode, purpose="evaluator").evaluate_interview_answer(
+            eval_llm = resolve_user_llm_service(
+                db,
+                user_id,
+                lambda: get_interview_mode_llm_service(mode=current_mode, purpose="evaluator"),
+            )
+            eval_dict = eval_llm.evaluate_interview_answer(
                 question=q_dict,
                 answer_text=effective_answer_text,
                 career_context=career_context,
@@ -786,7 +800,12 @@ class InterviewEngine:
             current_mode = getattr(interview, "interview_mode", "text") or "text"
             session_ctx["interview_mode"] = current_mode
             active_gen_mode = "tech_focus" if (interview.strict_tech_focus or interview.technologies) and os.getenv("INTERVIEW_TECH_FOCUS_API_KEY") else current_mode
-            next_q_data = get_interview_mode_llm_service(mode=active_gen_mode, purpose="generator").generate_interview_question(
+            next_q_llm = resolve_user_llm_service(
+                db,
+                user_id,
+                lambda: get_interview_mode_llm_service(mode=active_gen_mode, purpose="generator"),
+            )
+            next_q_data = next_q_llm.generate_interview_question(
                 session_context=session_ctx,
                 question_index=next_index,
                 total_questions=total_allowed,
@@ -1002,9 +1021,14 @@ class InterviewEngine:
                 "skill_gap_updates": []
             }
         else:
-            # Synthesize final hiring committee report via dedicated Evaluator LLM
+            # Synthesize final hiring committee report via user BYOK (if set) or dedicated Evaluator LLM
             current_mode = getattr(interview, "interview_mode", "text") or "text"
-            final_data = get_interview_mode_llm_service(mode=current_mode, purpose="evaluator").generate_final_interview_feedback(
+            final_llm = resolve_user_llm_service(
+                db,
+                user_id,
+                lambda: get_interview_mode_llm_service(mode=current_mode, purpose="evaluator"),
+            )
+            final_data = final_llm.generate_final_interview_feedback(
                 session=interview.as_dict(),
                 questions=q_dicts,
                 answers=a_dicts,
@@ -1271,25 +1295,77 @@ class InterviewEngine:
             top_k=2
         )
 
-        # 3. Request dynamic quick answer from General LLM Service (Google AI Studio / Gemini)
+        # 3. Check shared Redis -> DB CuratedContentCache before calling external LLM
         target_role = request.target_role or career_context.get("target_role", "Machine Learning Engineer")
+        difficulty = request.difficulty or "Intermediate"
+        interview_type = request.interview_type or "Technical"
+        lang = request.language or "en"
+        q_hash = hashlib.sha256((request.question or "").strip().lower().encode("utf-8")).hexdigest()[:16]
+        cache_key = normalize_cache_key("quick_answer", f"{topic}:{q_hash}", f"{target_role}|{interview_type}|{lang}", difficulty)
+
+        cached = cache_get_json(cache_key)
+        if not cached:
+            cached = get_cached_content(db, cache_key)
+            if cached:
+                cache_set_json(cache_key, cached, ttl_seconds=3600)
+        if isinstance(cached, dict) and cached.get("quick_answer"):
+            return QuickAnswerResponse(
+                quick_answer=cached["quick_answer"],
+                topic=cached.get("topic", topic),
+                strategy=cached.get("strategy", "technical_concept"),
+                source=cached.get("source", "curated_cache"),
+            )
+
+        # 4. Request dynamic quick answer via user BYOK (if set) or General LLM Service
         retrieved_chunks = rag_context.get("chunks", []) if isinstance(rag_context, dict) else (rag_context or [])
-        result = get_general_llm_service().generate_quick_answer(
+        qa_llm = resolve_user_llm_service(db, user_id, get_general_llm_service)
+        result = qa_llm.generate_quick_answer(
             question=request.question,
             topic=topic,
-            difficulty=request.difficulty or "Intermediate",
-            interview_type=request.interview_type or "Technical",
+            difficulty=difficulty,
+            interview_type=interview_type,
             target_role=target_role,
             career_context=career_context,
             retrieved_chunks=retrieved_chunks,
-            language=request.language or "en"
+            language=lang,
         )
 
+        answer_text = result.get("quick_answer", "")
+        source_val = result.get("source", "rag_grounded")
+        source_lower = str(source_val or "").lower()
+        is_external = (
+            bool(answer_text)
+            and source_lower not in ("", "rag_grounded", "local_grounded", "local", "fallback")
+            and "local" not in source_lower
+            and "fallback" not in source_lower
+            and not bool(result.get("is_local_fallback"))
+        )
+        if is_external:
+            cache_payload = {
+                "quick_answer": answer_text,
+                "topic": result.get("topic", topic),
+                "strategy": result.get("strategy", "technical_concept"),
+                "source": source_val,
+                "is_local_fallback": False,
+                "used_external_api": True,
+            }
+            cache_set_json(cache_key, cache_payload, ttl_seconds=3600)
+            set_cached_content(
+                db,
+                cache_key=cache_key,
+                content_type="quick_answer",
+                payload=cache_payload,
+                topic=topic,
+                target_role=target_role,
+                difficulty=difficulty,
+                source_provider=str(source_val),
+            )
+
         return QuickAnswerResponse(
-            quick_answer=result.get("quick_answer", ""),
+            quick_answer=answer_text,
             topic=result.get("topic", topic),
             strategy=result.get("strategy", "technical_concept"),
-            source=result.get("source", "rag_grounded")
+            source=source_val,
         )
 
 

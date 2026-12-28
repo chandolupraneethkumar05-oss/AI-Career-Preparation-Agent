@@ -85,8 +85,11 @@ class AIOrchestrator:
                 "latency_ms": 10
             }
         else:
-            self.llm_service = get_general_llm_service()
-            raw_output = self.llm_service.generate_grounded_response(
+            from ..byok_service import resolve_user_llm_service
+
+            # Keep per-user BYOK LLM service request-local so it never leaks onto the singleton
+            request_llm = resolve_user_llm_service(db, user_id, get_general_llm_service)
+            raw_output = request_llm.generate_grounded_response(
                 query=query_text,
                 user_context=user_context,
                 retrieved_chunks=retrieved_chunks,
