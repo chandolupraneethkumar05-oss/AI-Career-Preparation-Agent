@@ -200,3 +200,12 @@ def test_redis_status_and_ready_endpoint_safe_reporting(monkeypatch):
     assert res2.status_code == 200
     assert res2.json()["redis"] == "unreachable"
     assert "boom" not in res2.text
+
+
+def test_normalize_redis_url_handles_upstash_cli_paste():
+    # Synthetic non-secret placeholder URL (never a real token)
+    raw_cli = "redis-cli --tls -u redis://default:fake_pw@example-123.upstash.io:6379"
+    assert redis_client.normalize_redis_url(raw_cli) == "rediss://default:fake_pw@example-123.upstash.io:6379"
+    assert redis_client.normalize_redis_url("  'rediss://localhost:6380/0'  ") == "rediss://localhost:6380/0"
+    assert redis_client.normalize_redis_url("redis://localhost:6379/0") == "redis://localhost:6379/0"
+    assert redis_client.normalize_redis_url("") == ""

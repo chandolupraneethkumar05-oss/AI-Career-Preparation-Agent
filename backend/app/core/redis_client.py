@@ -13,11 +13,13 @@ Provides:
 
 import json
 import logging
+import re
 import threading
 import time
 import uuid
 from contextlib import contextmanager
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 from .config import get_runtime_setting
 
@@ -91,6 +93,30 @@ def _mark_failure(exc: Exception, context: str) -> None:
         logger.warning("Redis %s failed (%s); falling back to in-memory behavior.", context, type(exc).__name__)
 
 
+def normalize_redis_url(raw_url: str) -> str:
+    """
+    Safely normalizes Redis URLs copied from cloud dashboards (e.g., Upstash).
+    - Strips surrounding quotes/whitespace.
+    - Extracts the URL if pasted as a full `redis-cli --tls -u ...` command.
+    - Upgrades `redis://` to `rediss://` when `--tls` is present or the host is `.upstash.io`.
+    """
+    clean = (raw_url or "").strip().strip('"').strip("'")
+    if not clean:
+        return ""
+    had_tls_flag = bool(re.search(r"(^|\s)--tls(\s|$)", clean))
+    m = re.search(r"(rediss?://\S+)", clean)
+    if m:
+        clean = m.group(1).strip('"').strip("'")
+    try:
+        parsed = urlparse(clean)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme == "redis" and (had_tls_flag or host.endswith(".upstash.io")):
+            clean = "rediss://" + clean[len("redis://"):]
+    except Exception:
+        pass
+    return clean
+
+
 def get_redis_client() -> Optional[Any]:
     """Returns a connected Redis client if REDIS_URL is configured and healthy, else None."""
     global _CLIENT, _CLIENT_URL, _LAST_FAILURE_TS, _LAST_WARN_TS
@@ -98,7 +124,7 @@ def get_redis_client() -> Optional[Any]:
         if _CLIENT_URL == "injected" and _CLIENT is not None:
             return _CLIENT
 
-        redis_url = str(get_runtime_setting("REDIS_URL", "REDIS_URL") or "").strip()
+        redis_url = normalize_redis_url(str(get_runtime_setting("REDIS_URL", "REDIS_URL") or ""))
         if not redis_url:
             return None
 
