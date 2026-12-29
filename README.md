@@ -8,6 +8,8 @@
 [![CI/CD Pipeline](https://github.com/chandolupraneethkumar05-oss/AI-Career-Preparation-Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/chandolupraneethkumar05-oss/AI-Career-Preparation-Agent/actions/workflows/ci.yml)
 [![Automated Tests](https://img.shields.io/badge/Test%20Suites-Backend%20(Pytest)%20%2B%20Frontend%20(Vitest)-brightgreen.svg)]()
 
+> **Live App:** [https://ai-career-preparation-agent.vercel.app/](https://ai-career-preparation-agent.vercel.app/)
+
 > **An agent-assisted, full-stack career preparation platform** that unifies deterministic ATS resume parsing, multi-turn adaptive mock interviews, competency radar profiling, Retrieval-Augmented Generation (RAG) curriculum grounding, and scheduled practice reminders in a closed-loop workflow.
 
 ---
