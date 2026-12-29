@@ -166,5 +166,8 @@ export function getWebSocketUrl(path) {
   if (!basePrefix || basePrefix === '/') {
     basePrefix = '/api';
   }
-  return `${wsProto}//${window.location.host}${basePrefix}${cleanPath}`;
+  const wsHost = window.location.hostname.endsWith('.vercel.app')
+    ? 'ai-career-agent-jevx.onrender.com'
+    : window.location.host;
+  return `${wsProto}//${wsHost}${basePrefix}${cleanPath}`;
 }

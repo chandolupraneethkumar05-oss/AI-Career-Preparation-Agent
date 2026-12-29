@@ -4,6 +4,14 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/api/:path*",
+      "destination": "https://ai-career-agent-jevx.onrender.com/api/:path*"
+    },
+    {
+      "source": "/health",
+      "destination": "https://ai-career-agent-jevx.onrender.com/health"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
