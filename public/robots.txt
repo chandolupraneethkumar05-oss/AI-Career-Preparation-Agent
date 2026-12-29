@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://ai-career-preparation-agent.vercel.app/sitemap.xml
