@@ -35,6 +35,7 @@ import { useInterview } from '../context/InterviewContext';
 import { storageService, STORAGE_KEYS } from '../utils/storage/storageService';
 import { activityService } from '../utils/activityService';
 import { byokApi } from '../services/byokApi';
+import { CANONICAL_ROLES_WITH_OTHER, CUSTOM_ROLE_OPTION_VALUE, isCanonicalRole } from '../constants/roles';
 import { agentDecisionEngine } from '../utils/agentDecisionEngine';
 import { skillApi } from '../services/skillApi';
 import { recommendationApi } from '../services/recommendationApi';
@@ -1099,17 +1100,20 @@ export default function DashboardPage() {
 
               <SelectDropdown
                 label="Target Technical Role"
-                value={profileRole}
-                onChange={setProfileRole}
-                options={[
-                  'Full Stack Software Engineer',
-                  'Frontend Developer',
-                  'Backend Developer',
-                  'Machine Learning Engineer',
-                  'Data Analyst',
-                  'Cloud / DevOps Engineer'
-                ]}
+                value={isCanonicalRole(profileRole) ? profileRole : CUSTOM_ROLE_OPTION_VALUE}
+                onChange={(val) => {
+                  if (val === CUSTOM_ROLE_OPTION_VALUE) {
+                    if (isCanonicalRole(profileRole)) setProfileRole('');
+                  } else {
+                    setProfileRole(val);
+                  }
+                }}
+                options={CANONICAL_ROLES_WITH_OTHER}
                 icon={Target}
+                isCustom={!isCanonicalRole(profileRole)}
+                customValue={isCanonicalRole(profileRole) ? '' : profileRole}
+                onCustomChange={setProfileRole}
+                customPlaceholder="Enter your target job role..."
               />
 
               <SelectDropdown

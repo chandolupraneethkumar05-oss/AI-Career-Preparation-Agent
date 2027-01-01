@@ -28,19 +28,7 @@ import { skillApi } from '../services/skillApi';
 import { storageService } from '../utils/storage/storageService';
 import MarqueeBanner from '../components/MarqueeBanner';
 import SelectDropdown from '../components/SelectDropdown';
-
-
-const AVAILABLE_ROLES = [
-  { value: 'Frontend Developer', label: 'Frontend Developer', badge: 'UI & Web' },
-  { value: 'Backend Engineer', label: 'Backend Engineer', badge: 'APIs & DB' },
-  { value: 'Full Stack Engineer', label: 'Full Stack Engineer', badge: 'End-to-End' },
-  { value: 'Machine Learning Engineer', label: 'Machine Learning Engineer', badge: 'AI & Models' },
-  { value: 'DevOps / Cloud Engineer', label: 'DevOps / Cloud Engineer', badge: 'Infra & CI/CD' },
-  { value: 'Data Engineer', label: 'Data Engineer', badge: 'Pipelines & BigData' },
-  { value: 'Mobile App Developer', label: 'Mobile App Developer', badge: 'iOS & Android' },
-  { value: 'Cybersecurity Engineer', label: 'Cybersecurity Engineer', badge: 'SecOps' },
-  { value: 'QA Automation Engineer', label: 'QA Automation Engineer', badge: 'Testing' }
-];
+import { CANONICAL_ROLES_WITH_OTHER, CUSTOM_ROLE_OPTION_VALUE, isCanonicalRole } from '../constants/roles';
 
 export default function SkillGapPage() {
   const navigate = useNavigate();
@@ -226,11 +214,21 @@ export default function SkillGapPage() {
       <div className="max-w-md mx-auto">
         <SelectDropdown
           label="Benchmark Target Role"
-          value={displayRole}
-          onChange={(newRole) => setDisplayRole(newRole)}
-          options={AVAILABLE_ROLES}
+          value={isCanonicalRole(displayRole) ? displayRole : CUSTOM_ROLE_OPTION_VALUE}
+          onChange={(newRole) => {
+            if (newRole === CUSTOM_ROLE_OPTION_VALUE) {
+              if (isCanonicalRole(displayRole)) setDisplayRole('');
+            } else {
+              setDisplayRole(newRole);
+            }
+          }}
+          options={CANONICAL_ROLES_WITH_OTHER}
           placeholder="Select target role..."
           icon={Target}
+          isCustom={!isCanonicalRole(displayRole)}
+          customValue={isCanonicalRole(displayRole) ? '' : displayRole}
+          onCustomChange={setDisplayRole}
+          customPlaceholder="Enter your target job role..."
           helperText="Benchmarks your demonstrated skills against industry requirements"
         />
       </div>

@@ -16,16 +16,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import OAuthProviderButtons from '../components/auth/OAuthProviderButtons';
-
-const TARGET_ROLES = [
-  'Machine Learning Engineer',
-  'Frontend Engineer',
-  'Backend Engineer',
-  'Full-Stack Developer',
-  'Data Scientist',
-  'DevOps & Cloud Engineer',
-  'Software Engineer'
-];
+import { CANONICAL_ROLE_NAMES, CUSTOM_ROLE_OPTION_VALUE } from '../constants/roles';
 
 export default function SignupPage() {
   const navigate = useNavigate();
@@ -34,7 +25,8 @@ export default function SignupPage() {
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [targetRole, setTargetRole] = useState('Machine Learning Engineer');
+  const [targetRole, setTargetRole] = useState('');
+  const [customRole, setCustomRole] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -72,11 +64,17 @@ export default function SignupPage() {
       return;
     }
 
+    const effectiveRole = targetRole === CUSTOM_ROLE_OPTION_VALUE ? customRole.trim() : targetRole.trim();
+    if (!effectiveRole) {
+      triggerErrorShake('Please select a target job role or enter your custom role.');
+      return;
+    }
+
     setAuthStatus('loading');
     setErrorMessage('');
 
     try {
-      await signup(name, email, password, targetRole);
+      await signup(name, email, password, effectiveRole);
       setAuthStatus('success');
       setTimeout(() => {
         navigate(redirectPath);
@@ -415,13 +413,24 @@ export default function SignupPage() {
                   onChange={(e) => setTargetRole(e.target.value)}
                   className="w-full pl-10 pr-4 py-2 rounded-xl bg-white border border-slate-200 text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition-all cursor-pointer"
                 >
-                  {TARGET_ROLES.map((role) => (
+                  <option value="" disabled>Select your target job role...</option>
+                  {CANONICAL_ROLE_NAMES.map((role) => (
                     <option key={role} value={role}>
                       {role}
                     </option>
                   ))}
+                  <option value={CUSTOM_ROLE_OPTION_VALUE}>Other (Enter Custom Role)...</option>
                 </select>
               </div>
+              {targetRole === CUSTOM_ROLE_OPTION_VALUE && (
+                <input
+                  type="text"
+                  value={customRole}
+                  onChange={(e) => setCustomRole(e.target.value)}
+                  placeholder="Enter your target job role (e.g., Product Manager)..."
+                  className="mt-2 w-full px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition-all"
+                />
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

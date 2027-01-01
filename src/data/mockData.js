@@ -1,18 +1,7 @@
 // Comprehensive Question Bank, Skills, ATS, and Gamification Data
+import { CANONICAL_ROLE_NAMES } from '../constants/roles';
 
-export const MOCK_ROLES = [
-  'Machine Learning Engineer',
-  'Software Engineer',
-  'Data Scientist',
-  'AI Engineer',
-  'Frontend Developer',
-  'Backend Engineer',
-  'Full Stack Web Developer',
-  'DevOps & Cloud Engineer',
-  'Data Engineer',
-  'Mobile Developer',
-  'Security Engineer'
-];
+export const MOCK_ROLES = CANONICAL_ROLE_NAMES;
 
 export const INTERVIEW_TYPES = [
   { id: 'Technical', label: 'Technical', desc: 'Core algorithms, architectures, and engineering concepts' },

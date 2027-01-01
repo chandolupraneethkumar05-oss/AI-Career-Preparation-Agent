@@ -168,6 +168,9 @@ export default function ATSScannerPage() {
     return () => window.removeEventListener('career:target-role-updated', onRoleUpdated);
   }, []);
 
+  const [isCustomAtsRole, setIsCustomAtsRole] = useState(false);
+  const [customAtsRoleInput, setCustomAtsRoleInput] = useState('');
+
   const handleInlineRoleChange = async (newRole) => {
     if (!newRole) return;
     setIsRecalculating(true);
@@ -491,22 +494,55 @@ export default function ATSScannerPage() {
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E0D5] pb-3">
               <h3 className="text-xs font-bold text-[#1F1B16] uppercase tracking-wider font-mono">2. Curricular Target & Context</h3>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <label htmlFor="atsTargetRoleSelect" className="text-xs text-[#70685E]">Target Role:</label>
                 <select
                   id="atsTargetRoleSelect"
-                  value={user?.targetRole || 'Machine Learning Engineer'}
-                  onChange={(e) => handleInlineRoleChange(e.target.value)}
+                  value={isCustomAtsRole ? 'OTHER_CUSTOM' : (user?.targetRole || '')}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === 'OTHER_CUSTOM') {
+                      setIsCustomAtsRole(true);
+                      setCustomAtsRoleInput(MOCK_ROLES.includes(user?.targetRole) ? '' : (user?.targetRole || ''));
+                    } else {
+                      setIsCustomAtsRole(false);
+                      handleInlineRoleChange(val);
+                    }
+                  }}
                   disabled={isRecalculating}
                   className="px-2.5 py-1 rounded-md border border-[#BAC7D5] bg-[#EAEFF5] text-[#1A365D] text-xs font-semibold focus:outline-none focus:border-[#1A365D] cursor-pointer"
                 >
+                  {!user?.targetRole && <option value="" disabled>Select target role...</option>}
                   {MOCK_ROLES.map((r) => (
                     <option key={r} value={r}>{r}</option>
                   ))}
                   {user?.targetRole && !MOCK_ROLES.includes(user.targetRole) && (
                     <option value={user.targetRole}>{user.targetRole}</option>
                   )}
+                  <option value="OTHER_CUSTOM">Other (Enter Custom Role)...</option>
                 </select>
+                {isCustomAtsRole && (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={customAtsRoleInput}
+                      onChange={(e) => setCustomAtsRoleInput(e.target.value)}
+                      placeholder="Custom job role..."
+                      className="px-2.5 py-1 rounded-md border border-[#BAC7D5] bg-white text-[#1F1B16] text-xs focus:outline-none focus:border-[#1A365D]"
+                    />
+                    <button
+                      type="button"
+                      disabled={isRecalculating || !customAtsRoleInput.trim()}
+                      onClick={() => {
+                        setIsCustomAtsRole(false);
+                        handleInlineRoleChange(customAtsRoleInput.trim());
+                      }}
+                      className="px-2.5 py-1 rounded-md bg-[#1A365D] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
             <textarea

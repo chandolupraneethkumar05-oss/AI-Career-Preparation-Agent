@@ -219,16 +219,7 @@ function extractDetectedTech(text) {
   });
 }
 
-const POPULAR_ROLES = [
-  'Software Engineer',
-  'Frontend Engineer',
-  'Backend Engineer',
-  'Full Stack Developer',
-  'Machine Learning Engineer',
-  'Data Scientist',
-  'DevOps Engineer',
-  'Mobile Developer'
-];
+import { CANONICAL_ROLE_NAMES } from '../constants/roles';
 
 export default function InterviewSetupPage() {
   const navigate = useNavigate();
@@ -582,7 +573,7 @@ export default function InterviewSetupPage() {
                 Popular Target Roles (Click to select):
               </span>
               <div className="flex flex-wrap gap-1.5">
-                {POPULAR_ROLES.map((r) => {
+                {CANONICAL_ROLE_NAMES.map((r) => {
                   const isCurrent = targetRole === r;
                   return (
                     <button

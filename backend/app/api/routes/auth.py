@@ -938,7 +938,7 @@ def google_auth(
                 detail=f"Role mismatch: new Google accounts register as '{ROLE_CANDIDATE}', not '{expected}'.",
             )
         user_id = f"usr_{uuid.uuid4().hex[:12]}"
-        target_role = "Machine Learning Engineer"
+        target_role = ""
         user = User(
             id=user_id,
             email=clean_email,
@@ -958,10 +958,10 @@ def google_auth(
         db.add(user)
         db.add(Profile(
             user_id=user_id,
-            bio=f"Aspiring {target_role} actively preparing for technical and behavioral interview loops.",
+            bio="Aspiring candidate actively preparing for technical and behavioral interview loops.",
             target_company="Top Tech & AI Enterprises",
             experience_level="Entry to Mid Level",
-            resume_headline=target_role,
+            resume_headline="",
             feedback_language="en",
         ))
         db.add(ReminderPreference(
@@ -1155,7 +1155,7 @@ def complete_github_oauth(
         db.refresh(user)
     else:
         user_id = f"usr_{uuid.uuid4().hex[:12]}"
-        target_role = "Machine Learning Engineer"
+        target_role = ""
         user = User(
             id=user_id,
             email=verified_email,
@@ -1176,10 +1176,10 @@ def complete_github_oauth(
         db.add(user)
         db.add(Profile(
             user_id=user_id,
-            bio=f"Aspiring {target_role} actively preparing for technical and behavioral interview loops.",
+            bio="Aspiring candidate actively preparing for technical and behavioral interview loops.",
             target_company="Top Tech & AI Enterprises",
             experience_level="Entry to Mid Level",
-            resume_headline=target_role,
+            resume_headline="",
             github_url=f"https://github.com/{gh_login}" if gh_login else "",
             feedback_language="en",
         ))

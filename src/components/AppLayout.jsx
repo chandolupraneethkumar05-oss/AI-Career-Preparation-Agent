@@ -17,6 +17,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import FeedbackModal from './FeedbackModal';
+import TargetRoleModal from './TargetRoleModal';
 
 export default function AppLayout() {
   const [collapsed, setCollapsed] = useState(false);
@@ -25,7 +26,7 @@ export default function AppLayout() {
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const profileMenuRef = useRef(null);
 
-  const { user, logout } = useAuth();
+  const { user, logout, updateTargetRole } = useAuth();
   const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -352,6 +353,12 @@ export default function AppLayout() {
         isOpen={feedbackOpen}
         onClose={() => setFeedbackOpen(false)}
         defaultContext={location.pathname}
+      />
+
+      {/* Prompt user to pick target job role when account has none set */}
+      <TargetRoleModal
+        isOpen={Boolean(user && !user.targetRole)}
+        onSave={(chosenRole) => updateTargetRole(chosenRole)}
       />
     </div>
   );

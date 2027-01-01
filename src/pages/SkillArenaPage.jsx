@@ -35,19 +35,7 @@ import { useAuth } from '../context/AuthContext';
 import { skillArenaApi } from '../services/skillArenaApi';
 import { skillApi } from '../services/skillApi';
 import { executionApi } from '../services/executionApi';
-
-
-const AVAILABLE_ROLES = [
-  { value: 'Frontend Developer', label: 'Frontend Developer', badge: 'UI & Web' },
-  { value: 'Backend Engineer', label: 'Backend Engineer', badge: 'APIs & DB' },
-  { value: 'Full Stack Engineer', label: 'Full Stack Engineer', badge: 'End-to-End' },
-  { value: 'Machine Learning Engineer', label: 'Machine Learning Engineer', badge: 'AI & Models' },
-  { value: 'DevOps / Cloud Engineer', label: 'DevOps / Cloud Engineer', badge: 'Infra & CI/CD' },
-  { value: 'Data Engineer', label: 'Data Engineer', badge: 'Pipelines & BigData' },
-  { value: 'Mobile App Developer', label: 'Mobile App Developer', badge: 'iOS & Android' },
-  { value: 'Cybersecurity Engineer', label: 'Cybersecurity Engineer', badge: 'SecOps' },
-  { value: 'QA Automation Engineer', label: 'QA Automation Engineer', badge: 'Testing' }
-];
+import { CANONICAL_ROLES_WITH_OTHER, CUSTOM_ROLE_OPTION_VALUE, isCanonicalRole } from '../constants/roles';
 
 const PRACTICE_MODES = [
   {
@@ -368,11 +356,21 @@ export default function SkillArenaPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <SelectDropdown
             label="Target Career Discipline"
-            value={targetRole}
-            onChange={handleRoleChange}
-            options={AVAILABLE_ROLES}
+            value={isCanonicalRole(targetRole) ? targetRole : CUSTOM_ROLE_OPTION_VALUE}
+            onChange={(val) => {
+              if (val === CUSTOM_ROLE_OPTION_VALUE) {
+                if (isCanonicalRole(targetRole)) handleRoleChange('');
+              } else {
+                handleRoleChange(val);
+              }
+            }}
+            options={CANONICAL_ROLES_WITH_OTHER}
             placeholder="Select target role..."
             icon={Target}
+            isCustom={!isCanonicalRole(targetRole)}
+            customValue={isCanonicalRole(targetRole) ? '' : targetRole}
+            onCustomChange={handleRoleChange}
+            customPlaceholder="Enter your target job role..."
             helperText="Calibrates coding challenges & MCQs to your career focus"
           />
           <SelectDropdown
