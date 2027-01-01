@@ -255,6 +255,8 @@
     background-color: var(--theme-bg, #F8FAFC);
     color: var(--theme-text, #0F172A);
     font-family: 'Plus Jakarta Sans', Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+    overflow-x: hidden;
+    max-width: 100%;
   }
 
   body {
@@ -262,6 +264,7 @@
     color: var(--theme-text, #0F172A);
     font-family: 'Plus Jakarta Sans', Inter, -apple-system, BlinkMacSystemFont, sans-serif;
     overflow-x: hidden;
+    max-width: 100%;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }

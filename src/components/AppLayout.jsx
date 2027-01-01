@@ -100,7 +100,7 @@ export default function AppLayout() {
       />
 
       {/* Main Content Area - Dedicated Scrollable Viewport */}
-      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-y-auto">
+      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-y-auto overflow-x-hidden">
         {/* Top Masthead Header Bar — Postman Styled */}
         <header className="sticky top-0 z-30 shrink-0 h-16 bg-[var(--theme-header-bg,rgba(255,255,255,0.95))] backdrop-blur-md border-b border-[var(--theme-border,#E2E8F0)] px-3 sm:px-6 flex items-center justify-between transition-colors shadow-xs">
           <div className="flex items-center gap-2.5 sm:gap-3">
@@ -283,7 +283,7 @@ export default function AppLayout() {
         </header>
 
         {/* Page Body Viewport with bottom padding for mobile bar */}
-        <main className="flex-1 p-3 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full pb-20 md:pb-8">
+        <main className="flex-1 min-w-0 overflow-x-hidden p-3 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full pb-20 md:pb-8">
           <Outlet />
         </main>
 

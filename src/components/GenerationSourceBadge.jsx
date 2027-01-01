@@ -65,6 +65,17 @@ export default function GenerationSourceBadge({
           </div>
           <p className={`text-[11px] ${isExternal ? 'text-emerald-800' : 'text-amber-900/90'}`}>
             {noticeText}
+            {!isExternal && (
+              <>
+                {' '}
+                <a
+                  href="/settings"
+                  className="font-semibold underline underline-offset-2 text-amber-950 hover:text-indigo-700"
+                >
+                  Add your free Gemini/Groq API key in Settings →
+                </a>
+              </>
+            )}
           </p>
         </div>
       </div>

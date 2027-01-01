@@ -1083,7 +1083,7 @@ export default function PeerInterviewRoomPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans select-none" onClick={audioAutoplayBlocked ? handleUnblockAudio : undefined}>
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-slate-950 text-slate-100 flex flex-col font-sans select-none" onClick={audioAutoplayBlocked ? handleUnblockAudio : undefined}>
       {/* ───────────────────────────────────────────────────────────── */}
       {/* DEDICATED REMOTE AUDIO ELEMENT (Always unmuted)              */}
       {/* ───────────────────────────────────────────────────────────── */}
@@ -1112,8 +1112,8 @@ export default function PeerInterviewRoomPage() {
       {/* ───────────────────────────────────────────────────────────── */}
       {/* 1. TOP HEADER & HUD BAR                                       */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <header className="h-14 border-b border-slate-800 bg-slate-900/90 backdrop-blur-md px-2 sm:px-4 flex items-center justify-between shrink-0 z-30">
-        <div className="flex items-center gap-3">
+      <header className="min-h-14 py-2 border-b border-slate-800 bg-slate-900/90 backdrop-blur-md px-2 sm:px-4 flex flex-wrap items-center justify-between gap-2 shrink-0 z-30">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={() => navigate('/interview-setup')}
@@ -1160,7 +1160,7 @@ export default function PeerInterviewRoomPage() {
         </div>
 
         {/* Center: Role Indicator, Dynamic Role Swap & Synchronized Timer */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <Badge variant={assignedRole === 'interviewer' ? 'indigo' : 'emerald'} size="sm">
             {assignedRole === 'interviewer' ? '🎙️ Lead Interviewer' : '🎯 Candidate'}
           </Badge>
@@ -1186,7 +1186,7 @@ export default function PeerInterviewRoomPage() {
         </div>
 
         {/* Right: Connection State & End Button */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           {/* Active Participants Photo Badge */}
           <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-full bg-slate-900 border border-slate-800">
             <div className="flex items-center -space-x-2">

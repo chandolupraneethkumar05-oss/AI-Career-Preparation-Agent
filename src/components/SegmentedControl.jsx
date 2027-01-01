@@ -74,8 +74,8 @@ export default function SegmentedControl({
       <div
         role="radiogroup"
         aria-label={ariaLabel}
-        className={`inline-flex p-1 rounded-xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/90 dark:border-slate-700/80 shadow-2xs ${
-          fullWidth ? 'w-full flex' : 'w-auto'
+        className={`flex flex-wrap sm:flex-nowrap gap-1 sm:gap-0 p-1 rounded-xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/90 dark:border-slate-700/80 shadow-2xs max-w-full ${
+          fullWidth ? 'w-full' : 'w-auto inline-flex'
         }`}
       >
         {normalizedOptions.map((opt, idx) => {
@@ -92,8 +92,8 @@ export default function SegmentedControl({
               onClick={() => onChange && onChange(opt.id)}
               onKeyDown={(e) => handleKeyDown(e, idx)}
               className={`
-                relative flex items-center justify-center font-medium rounded-lg transition-all duration-200 cursor-pointer select-none
-                ${fullWidth ? 'flex-1' : ''}
+                relative flex items-center justify-center font-medium rounded-lg transition-all duration-200 cursor-pointer select-none min-w-0
+                ${fullWidth ? 'flex-1 basis-[calc(50%-0.25rem)] sm:basis-auto' : ''}
                 ${sizeClasses}
                 ${isSelected
                   ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 font-semibold shadow-xs border border-slate-200/80 dark:border-slate-700 ring-1 ring-black/5 dark:ring-white/10'

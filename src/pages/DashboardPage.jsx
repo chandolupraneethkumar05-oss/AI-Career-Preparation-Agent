@@ -23,7 +23,8 @@ import {
   AlertTriangle,
   Pencil,
   GraduationCap,
-  Briefcase
+  Briefcase,
+  KeyRound
 } from 'lucide-react';
 import GlassCard from '../components/GlassCard';
 import GradientButton from '../components/GradientButton';
@@ -33,6 +34,7 @@ import { useAuth } from '../context/AuthContext';
 import { useInterview } from '../context/InterviewContext';
 import { storageService, STORAGE_KEYS } from '../utils/storage/storageService';
 import { activityService } from '../utils/activityService';
+import { byokApi } from '../services/byokApi';
 import { agentDecisionEngine } from '../utils/agentDecisionEngine';
 import { skillApi } from '../services/skillApi';
 import { recommendationApi } from '../services/recommendationApi';
@@ -106,6 +108,28 @@ export default function DashboardPage() {
 
   // Next Best Action from Autonomous Agent Decision Engine
   const [liveNextAction, setLiveNextAction] = useState(() => agentDecisionEngine.getNextBestAction());
+  const [showByokBanner, setShowByokBanner] = useState(false);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    try {
+      if (localStorage.getItem('dismissed_byok_banner') === '1') return;
+    } catch {
+      // ignore storage errors
+    }
+    let mounted = true;
+    byokApi.listKeys()
+      .then((res) => {
+        if (!mounted) return;
+        const keys = Array.isArray(res?.keys) ? res.keys : [];
+        const hasKey = keys.some((k) => k?.configured);
+        if (!hasKey) setShowByokBanner(true);
+      })
+      .catch(() => {
+        // Keep silent in offline/test environments
+      });
+    return () => { mounted = false; };
+  }, [user?.id]);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -508,6 +532,45 @@ export default function DashboardPage() {
         </div>
 
       </div>
+
+      {/* BYOK Discovery Banner (Shown when user has no personal Gemini/Groq key yet) */}
+      {showByokBanner && (
+        <div className="rounded-xl bg-gradient-to-r from-indigo-50 via-white to-emerald-50 border border-indigo-200/80 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-indigo-100 border border-indigo-200 flex items-center justify-center shrink-0 text-indigo-700">
+              <KeyRound className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-semibold text-slate-900">
+                Want faster, dedicated AI without shared quota limits?
+              </p>
+              <p className="text-[11px] sm:text-xs text-slate-600">
+                Plug in your own free Gemini or Groq API key in Settings — encrypted and used only for your account.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate('/settings')}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Add Free API Key →
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowByokBanner(false);
+                try { localStorage.setItem('dismissed_byok_banner', '1'); } catch {}
+              }}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+              aria-label="Dismiss API key tip"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* 2. TARGETED REMEDIATION & SKILL DRILLS (From Interview Skips)  */}
