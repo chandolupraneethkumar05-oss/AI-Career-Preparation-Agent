@@ -675,7 +675,7 @@ class ReminderPreference(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(String(64), ForeignKey("users.id"), unique=True, nullable=False, index=True)
-    enabled = Column(Boolean, default=False)
+    enabled = Column(Boolean, default=True)
     time = Column(String(16), default="19:00")
     preferred_time = Column(String(16), default="19:00")
     method = Column(String(32), default="email")

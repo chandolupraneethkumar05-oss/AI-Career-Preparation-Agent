@@ -92,7 +92,7 @@ export default function SettingsPage() {
     try {
       const prefs = await reminderApi.getPreferences();
       if (prefs) {
-        setReminderEnabled(prefs.enabled ?? false);
+        setReminderEnabled(prefs.enabled ?? true);
         setReminderTime(prefs.preferred_time || prefs.time || '19:00');
         if (prefs.email) setReminderEmail(prefs.email);
         if (prefs.timezone) setReminderTimezone(prefs.timezone);

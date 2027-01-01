@@ -179,7 +179,7 @@ def register(
 
     new_reminder = ReminderPreference(
         user_id=user_id,
-        enabled=False,
+        enabled=True,
         email=clean_email,
         preferred_time="19:00",
         timezone="Asia/Kolkata",
@@ -966,7 +966,7 @@ def google_auth(
         ))
         db.add(ReminderPreference(
             user_id=user_id,
-            enabled=False,
+            enabled=True,
             email=clean_email,
             preferred_time="19:00",
             timezone="Asia/Kolkata",
@@ -1185,7 +1185,7 @@ def complete_github_oauth(
         ))
         db.add(ReminderPreference(
             user_id=user_id,
-            enabled=False,
+            enabled=True,
             email=verified_email,
             preferred_time="19:00",
             timezone="Asia/Kolkata",

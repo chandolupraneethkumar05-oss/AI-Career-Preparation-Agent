@@ -81,16 +81,18 @@ class ProactiveReminderService:
         )
         if not pref:
             now = utc_now()
+            user = db.query(User).filter(User.id == user_id).first()
+            registered_email = (user.email if user and user.email else None) or "candidate@example.com"
             pref = ReminderPreference(
                 user_id=user_id,
-                enabled=False,
+                enabled=True,
                 time="19:00",
                 preferred_time="19:00",
                 method="email",
-                email="candidate@example.com",
+                email=registered_email,
                 timezone="Asia/Kolkata",
                 frequency="daily",
-                target_role="Machine Learning Engineer",
+                target_role=(user.target_role if user and user.target_role else ""),
                 created_at=now,
                 updated_at=now
             )
