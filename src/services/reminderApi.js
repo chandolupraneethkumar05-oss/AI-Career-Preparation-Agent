@@ -4,7 +4,7 @@
  */
 
 import { storageService } from '../utils/storage/storageService';
-import { BACKEND_BASE_URL } from './apiConfig';
+import { BACKEND_BASE_URL, authenticatedFetch } from './apiConfig';
 
 export const reminderApi = {
   /**
@@ -12,7 +12,7 @@ export const reminderApi = {
    */
   async getPreferences() {
     try {
-      const res = await fetch(`${BACKEND_BASE_URL}/api/reminders/preferences`);
+      const res = await authenticatedFetch(`${BACKEND_BASE_URL}/api/reminders/preferences`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       return {
@@ -48,7 +48,7 @@ export const reminderApi = {
 
     // 2. Persist to SQLite backend
     try {
-      const res = await fetch(`${BACKEND_BASE_URL}/api/reminders/preferences`, {
+      const res = await authenticatedFetch(`${BACKEND_BASE_URL}/api/reminders/preferences`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -77,14 +77,33 @@ export const reminderApi = {
    */
   async getStatus() {
     try {
-      const res = await fetch(`${BACKEND_BASE_URL}/api/reminders/status`);
+      const res = await authenticatedFetch(`${BACKEND_BASE_URL}/api/reminders/status`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } catch (err) {
       console.warn('[reminderApi] Backend status unavailable, computing offline preview:', err.message);
       const prefs = storageService.getReminderPrefs();
+      const tz = prefs.timezone || 'Asia/Kolkata';
+      const now = new Date();
+      let localTimeStr;
+      let todayStr;
+      try {
+        localTimeStr = now.toLocaleTimeString('en-GB', {
+          timeZone: tz,
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false
+        });
+        todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(now);
+      } catch {
+        localTimeStr = now.toLocaleTimeString('en-GB', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false
+        });
+        todayStr = now.toISOString().split('T')[0];
+      }
       const activities = storageService.getActivities();
-      const todayStr = new Date().toISOString().split('T')[0];
       const practicedToday = activities.some((a) => {
         const aDate = a.timestamp ? a.timestamp.split('T')[0] : '';
         return aDate === todayStr;
@@ -95,8 +114,8 @@ export const reminderApi = {
         preferred_time: prefs.preferred_time || prefs.time || '19:00',
         method: 'email',
         email: prefs.email || '',
-        timezone: prefs.timezone || 'Asia/Kolkata',
-        current_local_time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timezone: tz,
+        current_local_time: localTimeStr,
         practiced_today: practicedToday,
         reminder_sent_today: false,
         last_reminder: null,
@@ -112,7 +131,7 @@ export const reminderApi = {
    */
   async getHistory(limit = 5) {
     try {
-      const res = await fetch(`${BACKEND_BASE_URL}/api/reminders/history?limit=${limit}`);
+      const res = await authenticatedFetch(`${BACKEND_BASE_URL}/api/reminders/history?limit=${limit}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } catch (err) {
@@ -126,7 +145,7 @@ export const reminderApi = {
    */
   async triggerTest(payload) {
     try {
-      const res = await fetch(`${BACKEND_BASE_URL}/api/reminders/test`, {
+      const res = await authenticatedFetch(`${BACKEND_BASE_URL}/api/reminders/test`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { interviewApi } from '../services/interviewApi';
 import { executionApi } from '../services/executionApi';
+import { reminderApi } from '../services/reminderApi';
 import * as apiConfig from '../services/apiConfig';
 
 describe('Frontend API Services & Security Regression Tests', () => {
@@ -83,6 +84,40 @@ describe('Frontend API Services & Security Regression Tests', () => {
       expect(body.code).toBe('print("Hello World")');
       expect(body.language).toBe('python');
       expect(body.user_id).toBeUndefined();
+    });
+  });
+
+  describe('Proactive Reminder API authentication & timezone formatting', () => {
+    it('routes all reminderApi calls through authenticatedFetch', async () => {
+      const spyAuthFetch = vi.spyOn(apiConfig, 'authenticatedFetch').mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          enabled: true,
+          preferred_time: '19:00',
+          email: 'user@example.com',
+          timezone: 'Asia/Kolkata',
+          current_local_time: '19:00 IST'
+        })
+      });
+
+      await reminderApi.getPreferences();
+      await reminderApi.updatePreferences({ enabled: true, preferred_time: '19:00', email: 'user@example.com', timezone: 'Asia/Kolkata' });
+      await reminderApi.getStatus();
+      await reminderApi.getHistory(5);
+      await reminderApi.triggerTest({ email: 'user@example.com' });
+
+      expect(spyAuthFetch).toHaveBeenCalledTimes(5);
+      expect(spyAuthFetch.mock.calls[0][0]).toContain('/api/reminders/preferences');
+      expect(spyAuthFetch.mock.calls[1][0]).toContain('/api/reminders/preferences');
+      expect(spyAuthFetch.mock.calls[2][0]).toContain('/api/reminders/status');
+      expect(spyAuthFetch.mock.calls[3][0]).toContain('/api/reminders/history?limit=5');
+      expect(spyAuthFetch.mock.calls[4][0]).toContain('/api/reminders/test');
+    });
+
+    it('formats offline fallback local time in 24h HH:MM using configured timezone', async () => {
+      vi.spyOn(apiConfig, 'authenticatedFetch').mockRejectedValue(new Error('Network offline'));
+      const status = await reminderApi.getStatus();
+      expect(status.current_local_time).toMatch(/^\d{2}:\d{2}$/);
     });
   });
 });

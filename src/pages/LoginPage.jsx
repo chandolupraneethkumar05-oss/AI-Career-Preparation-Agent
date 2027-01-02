@@ -23,7 +23,7 @@ import OAuthProviderButtons from '../components/auth/OAuthProviderButtons';
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { login, loginAsDemo, loginWithGithubCode } = useAuth();
+  const { isAuthenticated, login, loginAsDemo, loginWithGithubCode } = useAuth();
   const githubCallbackHandledRef = useRef(false);
 
   const [email, setEmail] = useState('');
@@ -118,7 +118,7 @@ export default function LoginPage() {
           sessionStorage.removeItem('talentpath_oauth_redirect');
           setAuthStatus('success');
           setTimeout(() => {
-            navigate(storedRedirect === '/dashboard' ? '/projects?onboarding=github' : storedRedirect, { replace: true });
+            navigate(storedRedirect || '/dashboard', { replace: true });
           }, 450);
         })
         .catch((err) => {
@@ -132,6 +132,17 @@ export default function LoginPage() {
   // Extract redirect query parameter if present
   const queryParams = new URLSearchParams(location.search);
   const redirectPath = queryParams.get('redirect') || '/dashboard';
+
+  // If already authenticated and not handling OAuth callback or password reset, redirect to target page
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const hasOAuthOrReset = Boolean(
+      params.get('code') || params.get('state') || params.get('error') || params.get('reset_token')
+    );
+    if (isAuthenticated && !hasOAuthOrReset && authStatus === 'idle') {
+      navigate(redirectPath, { replace: true });
+    }
+  }, [isAuthenticated, location.search, authStatus, navigate, redirectPath]);
 
   const triggerErrorShake = (msg) => {
     setAuthStatus('error');
@@ -154,7 +165,7 @@ export default function LoginPage() {
       await login(email, password);
       setAuthStatus('success');
       setTimeout(() => {
-        navigate(redirectPath);
+        navigate(redirectPath, { replace: true });
       }, 650);
     } catch (err) {
       const msg = err.message || 'Authentication failed. Please verify your credentials.';
@@ -170,7 +181,7 @@ export default function LoginPage() {
       await loginAsDemo();
       setAuthStatus('success');
       setTimeout(() => {
-        navigate(redirectPath);
+        navigate(redirectPath, { replace: true });
       }, 650);
     } catch (err) {
       triggerErrorShake('Could not launch demo sandbox. Please try again.');
@@ -480,7 +491,7 @@ export default function LoginPage() {
               onSuccess={() => {
                 setAuthStatus('success');
                 setTimeout(() => {
-                  navigate(redirectPath);
+                  navigate(redirectPath, { replace: true });
                 }, 550);
               }}
               onError={(msg) => triggerErrorShake(msg)}

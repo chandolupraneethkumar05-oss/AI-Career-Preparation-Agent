@@ -459,6 +459,14 @@ class ProactiveReminderService:
 
         # Call Email Service with strict error handling and audit tracking
         try:
+            from ..core.config import get_runtime_setting
+            frontend_origin = str(
+                get_runtime_setting("FRONTEND_URL", "FRONTEND_URL") or "http://localhost:5173"
+            ).strip().rstrip("/")
+            if not frontend_origin.startswith(("http://", "https://")):
+                frontend_origin = "http://localhost:5173"
+            cta_url = f"{frontend_origin}/daily-challenge"
+
             email_svc = get_email_service()
             result = email_svc.send_email(
                 recipient_email=recipient,
@@ -468,7 +476,8 @@ class ProactiveReminderService:
                 drill_title=drill_info["drill_title"],
                 drill_prompt=drill_info["drill_prompt"],
                 primary_skill=drill_info["primary_skill"],
-                subject=drill_info["subject"]
+                subject=drill_info["subject"],
+                cta_url=cta_url
             )
 
             if log_entry:

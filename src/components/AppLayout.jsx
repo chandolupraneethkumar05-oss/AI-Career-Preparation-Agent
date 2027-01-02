@@ -358,7 +358,12 @@ export default function AppLayout() {
       {/* Prompt user to pick target job role when account has none set */}
       <TargetRoleModal
         isOpen={Boolean(user && !user.targetRole)}
-        onSave={(chosenRole) => updateTargetRole(chosenRole)}
+        onSave={async (chosenRole) => {
+          await updateTargetRole(chosenRole);
+          if (location.pathname !== '/dashboard') {
+            navigate('/dashboard', { replace: true });
+          }
+        }}
       />
     </div>
   );
